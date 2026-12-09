@@ -195,7 +195,11 @@ interface Props {
   explorerRefreshKey?: number;
   onExplorerRefresh?: () => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
-  onAtMentions?: (relativePaths: string[]) => void;
+  onAtMentions?: (entries: Array<{ path: string; isDir: boolean }>) => void;
+  /** Row menu's "Insert into chat": the session becomes a chip in the open
+   *  composer and its token is written when that message is sent (#1716).
+   *  Accepted for shell compatibility; the fork's row menu wires it later. */
+  onInsertSessionReference?: (session: SessionInfo) => void;
   /** Fired when a session that is not currently selected finishes running.
    *  Lets the app play a cross-workspace completion tone. */
   onBackgroundTaskDone?: (sessionIds: string[], since: number) => void;
@@ -223,6 +227,8 @@ export interface SessionSidebarControl {
   /** Pick the default working directory on behalf of the shell. */
   openDefaultDirectoryForNewSession(onPicked: (target: NewSessionTarget) => void): void;
   refreshWorktrees(): void;
+  /** Open a session by id (a quoted session's title in the transcript); false when unknown. */
+  openSession(sessionId: string): boolean;
   createWorktree(project: ProjectChoice, branch: string): Promise<{ path: string } | { error: string }>;
 }
 
@@ -1443,8 +1449,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       void handleDefaultCwd();
     },
     refreshWorktrees,
+    openSession: (sessionId) => {
+      const session = allSessions.find((s) => s.id === sessionId);
+      if (!session) return false;
+      handleSelectSessionFromRail(session);
+      return true;
+    },
     createWorktree,
-  }), [createWorktree, refreshWorktrees]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleDefaultCwd is stable and read through the imperative handle
+  }), [createWorktree, refreshWorktrees, allSessions, handleSelectSessionFromRail]);
 
   // Open the OS native file browser at the explorer's current root. Disabled
   // briefly while a request is in flight so the button never looks dead

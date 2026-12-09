@@ -1,6 +1,5 @@
 import fs from "fs";
 import path from "path";
-import { isPathWithinRoots } from "./path-security";
 
 export const UPLOAD_CONFLICT_STRATEGIES = ["error", "overwrite", "skip"] as const;
 export type UploadConflictStrategy = typeof UPLOAD_CONFLICT_STRATEGIES[number];
@@ -19,28 +18,31 @@ export function parseUploadConflictStrategy(value: string | null): UploadConflic
     : null;
 }
 
+/**
+ * `.git` is never listed, so nothing the explorer shows is it or inside it.
+ * Compared as a case-insensitive disk (macOS, Windows) and Windows' dropping
+ * of trailing dots and spaces would: `.GIT` and `.git.` are the same folder there.
+ */
+export function isGitName(name: string): boolean {
+  return name.replace(/[. ]+$/, "").toLowerCase() === ".git";
+}
+
+function invalidNameError(name: string): string | null {
+  if (!name || name === "." || name === ".." || name.includes("\0")) {
+    return `Invalid file name: ${name || "(empty)"}`;
+  }
+  return null;
+}
+
 export function validateUploadFileNames(fileNames: string[]): string | null {
   if (fileNames.length === 0) return "No files selected";
 
   const seen = new Set<string>();
   for (const fileName of fileNames) {
-    if (!fileName || fileName.includes("\0")) {
-      return `Invalid file name: ${fileName || "(empty)"}`;
-    }
-    if (fileName.includes("\\")) {
-      return `File names must not contain backslashes: ${fileName}`;
-    }
-    if (fileName.startsWith("/")) {
-      return `File names must not be absolute paths: ${fileName}`;
-    }
-    if (/^[A-Za-z]:[\\/]/.test(fileName)) {
-      return `File names must not be absolute paths: ${fileName}`;
-    }
-    const segments = fileName.split("/");
-    for (const segment of segments) {
-      if (segment === "" || segment === "." || segment === "..") {
-        return `File names must not contain a path: ${fileName}`;
-      }
+    const invalid = invalidNameError(fileName);
+    if (invalid) return invalid;
+    if (fileName.includes("/") || fileName.includes("\\") || path.basename(fileName) !== fileName) {
+      return `File names must not contain a path: ${fileName}`;
     }
     if (seen.has(fileName)) return `Duplicate file name in upload: ${fileName}`;
     seen.add(fileName);
@@ -49,141 +51,107 @@ export function validateUploadFileNames(fileNames: string[]): string | null {
   return null;
 }
 
-export function inspectUploadTargets(directory: string, fileNames: string[]): UploadTargetInspection {
-  const conflicts: string[] = [];
-  const nonReplaceable: string[] = [];
+/**
+ * Checks each file's path inside the upload folder: relative, `/`-separated,
+ * no empty, `.` or `..` segment, no `.git`. A path that is also another one's
+ * folder is refused, since one of the two could never be written.
+ */
+export function validateUploadPaths(paths: string[]): string | null {
+  if (paths.length === 0) return "No files selected";
 
-  for (const fileName of fileNames) {
-    const destination = path.join(directory, fileName);
-    let stat: fs.Stats;
-    try {
-      stat = fs.lstatSync(destination);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") continue;
-      throw error;
+  const seen = new Set<string>();
+  const folders = new Set<string>();
+  for (const uploadPath of paths) {
+    if (uploadPath.startsWith("/") || uploadPath.includes("\\") || path.win32.isAbsolute(uploadPath)) {
+      return `Upload paths must be relative: ${uploadPath}`;
     }
-
-    conflicts.push(fileName);
-    if (!stat.isFile() || stat.isSymbolicLink()) nonReplaceable.push(fileName);
-  }
-
-  return { conflicts, nonReplaceable };
-}
-
-export interface UploadFileInput {
-  name: string;
-  bytes: Buffer;
-}
-
-export interface UploadWriteResult {
-  uploaded: string[];
-  skipped: string[];
-  errors: Array<{ name: string; error: string }>;
-}
-
-function ensureUploadParentIsContained(
-  destination: string,
-  realRoots: Set<string>,
-): string | null {
-  try {
-    const realDestination = fs.realpathSync(destination);
-    if (!isPathWithinRoots(realDestination, realRoots)) return "path escapes upload directory";
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      return error instanceof Error ? error.message : String(error);
+    const segments = uploadPath.split("/");
+    for (const segment of segments) {
+      const invalid = invalidNameError(segment);
+      if (invalid) return `${invalid} in ${uploadPath || "(empty)"}`;
+      // A drive (`C:`) or anything else the platform reads as more than a name.
+      if (path.basename(segment) !== segment) return `Invalid file name: ${segment} in ${uploadPath}`;
+      if (isGitName(segment)) return `Cannot upload into .git: ${uploadPath}`;
     }
+    if (seen.has(uploadPath)) return `Duplicate file name in upload: ${uploadPath}`;
+    seen.add(uploadPath);
+    for (let index = 1; index < segments.length; index += 1) folders.add(segments.slice(0, index).join("/"));
   }
-
-  const parentDir = path.dirname(destination);
-  let existingAncestor = parentDir;
-  while (true) {
-    try {
-      const realAncestor = fs.realpathSync(existingAncestor);
-      if (!isPathWithinRoots(realAncestor, realRoots)) return "path escapes upload directory";
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        return error instanceof Error ? error.message : String(error);
-      }
-      const nextAncestor = path.dirname(existingAncestor);
-      if (nextAncestor === existingAncestor) return "path escapes upload directory";
-      existingAncestor = nextAncestor;
-    }
-  }
-
-  try {
-    fs.mkdirSync(parentDir, { recursive: true });
-    const realParent = fs.realpathSync(parentDir);
-    if (!isPathWithinRoots(realParent, realRoots)) return "path escapes upload directory";
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+  for (const uploadPath of paths) {
+    if (folders.has(uploadPath)) return `${uploadPath} is both a file and a folder in the upload`;
   }
 
   return null;
 }
 
-export async function writeUploadFiles(
-  directory: string,
-  files: UploadFileInput[],
-  inspection: UploadTargetInspection,
-  strategy: UploadConflictStrategy,
-): Promise<UploadWriteResult> {
-  const conflictSet = new Set(inspection.conflicts);
-  const nonReplaceableSet = new Set(inspection.nonReplaceable);
-  const uploaded: string[] = [];
-  const skipped: string[] = [];
-  const errors: Array<{ name: string; error: string }> = [];
-  const realRoot = fs.realpathSync(directory);
-  const realRoots = new Set([realRoot]);
+function lstatOrNull(target: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
 
-  for (const file of files) {
-    const destination = path.join(directory, file.name);
-    const isConflict = conflictSet.has(file.name);
-    const isNonReplaceable = nonReplaceableSet.has(file.name);
+/**
+ * Where a file of the upload goes. Its folders are looked at one segment at
+ * a time with `lstat`, so a link on the way is seen and never followed.
+ * @returns The destination, or null when a folder on the way is missing (nothing there yet)
+ *   or is not a real folder (the write will be refused)
+ */
+function existingDestination(directory: string, uploadPath: string): string | null {
+  const segments = uploadPath.split("/");
+  let current = directory;
+  for (const segment of segments.slice(0, -1)) {
+    current = path.join(current, segment);
+    const stat = lstatOrNull(current);
+    if (!stat || !stat.isDirectory() || stat.isSymbolicLink()) return null;
+  }
+  return path.join(current, segments[segments.length - 1]);
+}
 
-    if (isConflict && strategy === "skip") {
-      skipped.push(file.name);
-      continue;
-    }
+export function inspectUploadTargets(directory: string, uploadPaths: string[]): UploadTargetInspection {
+  const conflicts: string[] = [];
+  const nonReplaceable: string[] = [];
 
-    // The route returns conflict-strategy "error" requests as 409 before
-    // writing. Keep the helper safe if a conflicting target appears anyway.
-    if (isConflict && strategy === "error") {
-      errors.push({ name: file.name, error: "Cannot replace an existing file, directory, or symbolic link" });
-      continue;
-    }
+  for (const uploadPath of uploadPaths) {
+    const destination = existingDestination(directory, uploadPath);
+    const stat = destination ? lstatOrNull(destination) : null;
+    if (!stat) continue;
 
-    const containmentError = ensureUploadParentIsContained(destination, realRoots);
-    if (containmentError) {
-      errors.push({ name: file.name, error: containmentError });
-      continue;
-    }
-
-    // Replaceable file conflict: atomic replace (overwrite only).
-    // Directories and symbolic links are never replaced; the helper throws
-    // safely without deleting the existing target.
-    if (isConflict && !isNonReplaceable) {
-      try {
-        // Async writes: a 100MB file written synchronously would stall every
-        // stream and request this process serves until the disk catches up.
-        await replaceUploadFile(destination, file.bytes);
-        uploaded.push(file.name);
-      } catch (error) {
-        errors.push({ name: file.name, error: error instanceof Error ? error.message : String(error) });
-      }
-      continue;
-    }
-
-    try {
-      await fs.promises.writeFile(destination, file.bytes, { flag: "wx" });
-      uploaded.push(file.name);
-    } catch (error) {
-      errors.push({ name: file.name, error: error instanceof Error ? error.message : String(error) });
-    }
+    conflicts.push(uploadPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) nonReplaceable.push(uploadPath);
   }
 
-  return { uploaded, skipped, errors };
+  return { conflicts, nonReplaceable };
+}
+
+/**
+ * Creates the folders of one uploaded file's path inside the upload folder,
+ * one segment at a time, and returns the file's destination. A segment that
+ * is a file or a link is refused rather than followed, so a link inside the
+ * project cannot send the write outside the allowed roots. Synchronous, so
+ * nothing runs between a segment's check and the next one.
+ */
+export function prepareUploadDestination(directory: string, uploadPath: string): string {
+  const segments = uploadPath.split("/");
+  let current = directory;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    current = path.join(current, segments[index]);
+    let stat = lstatOrNull(current);
+    if (!stat) {
+      try {
+        fs.mkdirSync(current);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      stat = fs.lstatSync(current);
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new Error(`${segments.slice(0, index + 1).join("/")} is not a folder`);
+    }
+  }
+  return path.join(current, segments[segments.length - 1]);
 }
 
 /** Keep the old entry intact until its complete replacement can be renamed over it. */

@@ -4,6 +4,7 @@ import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-fami
 import Image from "next/image";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionUiRequest, SessionInfo, SessionTreeNode, ToolResultMessage, UserMessage } from "@/lib/types";
+import type { FileLinkTarget } from "@/lib/file-links";
 import { normalizeCustomPanelLines, stripAnsi } from "@/lib/ansi";
 import { splitNoticeLinks, splitNoticeText } from "@/lib/notice-text";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
@@ -13,7 +14,9 @@ import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-fi
 import { getFinalAnswerViews, keepWrittenFiles, type FinalAnswerViews } from "@/lib/turn-views";
 import { formatTurnDuration, getTurnDurationMs } from "@/lib/turn-duration";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
-import { dropMentionText, splitDroppedItems, uploadFiles, type DroppedItem } from "@/lib/file-upload-client";
+import { collectDroppedItems, dropMentionText, MAX_UPLOAD_TOTAL_BYTES, splitDroppedItems, summarizeNames, uploadFiles, uploadTotalBytes, type DroppedItem } from "@/lib/file-upload-client";
+import { formatImageBytes } from "@/lib/model-image-limits";
+import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 import { MessageView } from "./MessageView";
 import { MarkdownBody } from "./MarkdownBody";
 import { ChatInput, getUserMessageDraftImages, getUserMessageText, type ChatInputHandle } from "./ChatInput";
@@ -29,11 +32,7 @@ import { selectHasStreamingContent, selectIsStreaming, selectStreamingMessage, u
 import type { StreamingStore } from "@/lib/streaming-message";
 import { streamRateKey } from "@/lib/stream-token-rate";
 import { useDragDrop } from "@/hooks/useDragDrop";
-import type { DropPayload } from "@/lib/dropped-paths";
 import { buildAtMentionText } from "@/lib/file-fuzzy";
-import { getRelativeFilePath } from "@/lib/file-paths";
-import { encodeFilePathForApi } from "@/lib/file-paths";
-import { collectDroppedUploadEntries } from "@/lib/drop-collect";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useProjectAliases } from "@/hooks/useProjectAliases";
 import { projectDisplayName } from "@/lib/project-alias";
@@ -59,11 +58,8 @@ import {
   restoreScrollTop,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
+import { errorMessage } from "@/lib/errors";
 
-// Matches the file-explorer upload limits so an imported folder fails fast
-// client-side instead of hitting the server's 25MB / 100MB caps.
-const MAX_UPLOAD_FILE_BYTES = 25 * 1024 * 1024;
-const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 
 interface Props {
   session: SessionInfo | null;
@@ -102,7 +98,7 @@ interface Props {
   /** Opens Settings on a section: a bare `/mcp` that pi's built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection) => void;
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
-  onOpenFile?: (filePath: string, page?: number) => void;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   /** Files dropped onto the chat were written into the working directory. */
   onFilesUploaded?: () => void;
   /** Rendered inside the new-session hero, right above the composer. */
@@ -336,7 +332,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     dismissCompactError,
     handleRecallQueue,
     handleBuiltinSlashCommand,
-    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, loadAllModels, scrollUserMsgToTop,
+    handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels, scrollUserMsgToTop,
     loadContext, ensureEntryLoaded, activeLeafId, scrollToBottom, scrollToMessage,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
@@ -631,7 +627,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     try {
       refusal = await startSideChat(message);
     } catch (error) {
-      refusal = error instanceof Error ? error.message : String(error);
+      refusal = errorMessage(error);
     }
     if (!refusal) return;
     chatInputRef?.current?.restoreSubmission(message);
@@ -939,121 +935,74 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [ctxKey, onContextUsageChange]);
   useEffect(() => () => { onContextUsageChange?.(null); }, [onContextUsageChange]);
 
-  const importDroppedFolder = useCallback(async (dataTransfer: DataTransfer) => {
-    const cwd = activeCwd ?? session?.cwd ?? null;
-    if (!cwd) {
-      addNotice({ type: "warning", message: "Select a project before importing a folder" });
-      return;
-    }
-    const { entries } = await collectDroppedUploadEntries(dataTransfer);
-    if (entries.length === 0) {
-      addNotice({ type: "warning", message: "This browser could not read the dropped folder's contents" });
-      return;
-    }
-    let total = 0;
-    for (const entry of entries) total += entry.file.size;
-    if (entries.some((entry) => entry.file.size > MAX_UPLOAD_FILE_BYTES) || total > MAX_UPLOAD_TOTAL_BYTES) {
-      addNotice({ type: "warning", message: "Dropped folder is too large to import" });
-      return;
-    }
-    const formData = new FormData();
-    for (const entry of entries) formData.append("files", entry.file, entry.relativePath);
-    try {
-      const response = await fetch(`/api/files/${encodeFilePathForApi(cwd)}?type=upload&conflict=overwrite`, {
-        method: "POST",
-        body: formData,
-      });
-      const data = await response.json().catch(() => ({})) as { uploaded?: string[]; error?: string };
-      if (!response.ok) throw new Error(data.error ?? `Import failed (HTTP ${response.status})`);
-      const uploaded = data.uploaded ?? [];
-      if (uploaded.length > 0) {
-        const mentions = uploaded.map((path) => buildAtMentionText(path, false)).join("");
-        chatInputRef?.current?.insertText(mentions);
-        onFilesUploaded?.();
-      } else {
-        addNotice({ type: "warning", message: "No files were imported from the dropped folder" });
-      }
-    } catch (error) {
-      addNotice({ type: "warning", message: error instanceof Error ? error.message : "Import failed" });
-    }
-  }, [activeCwd, addNotice, chatInputRef, onFilesUploaded, session?.cwd]);
-
-  // Images attach to the prompt. Other files go through the file explorer's
-  // upload into the working directory, never replacing a file already there,
-  // and come back as @mentions. The composer's attach button takes the same
-  // path, for phones that cannot drop files (#1101).
-  const uploadDroppedFiles = useCallback(async (files: File[]) => {
+  // Images attach to the prompt. Other files and folders go through the file
+  // explorer's upload into the working directory, never replacing a file
+  // already there, and come back as @mentions (a folder as `@folder/`). The
+  // composer's attach button takes the same path, for phones that cannot drop files.
+  const uploadDroppedItems = useCallback(async (dropped: DroppedItem[]) => {
     const cwd = session?.cwd ?? newSessionCwd;
     if (!cwd) {
       addNotice({ type: "warning", message: t("chat.dropNeedsCwd") });
       return;
     }
+    const names = (list: string[]) => summarizeNames(list, (count) => t("files.moreNames", { count }));
     try {
-      const { status, data } = await uploadFiles(cwd, files, "skip");
+      const { items, empty, failed } = await collectDroppedItems(dropped);
+      if (failed.length > 0) {
+        addNotice({ type: "error", message: t("chat.dropFailed", { message: names(failed.map((item) => `${item.name}: ${item.error}`)) }) });
+      }
+      if (empty.length > 0) addNotice({ type: "warning", message: t("files.folderEmpty", { names: empty.join(", ") }) });
+      if (items.length === 0) return;
+      const total = uploadTotalBytes(items);
+      if (total > MAX_UPLOAD_TOTAL_BYTES) {
+        addNotice({ type: "error", message: t("files.uploadTooLarge", { size: formatImageBytes(total), limit: formatImageBytes(MAX_UPLOAD_TOTAL_BYTES) }) });
+        return;
+      }
+      const { status, data } = await uploadFiles(cwd, items, "skip");
       if (status !== 200 && status !== 207) throw new Error(data.error ?? `HTTP ${status}`);
       const uploaded = data.uploaded ?? [];
       const skipped = data.skipped ?? [];
-      const mentions = dropMentionText(files, [...uploaded, ...skipped]);
+      const mentions = dropMentionText(items, [...uploaded, ...skipped]);
       if (mentions) chatInputRef?.current?.insertText(mentions);
       if (uploaded.length > 0) {
         addNotice({ type: "success", message: t("chat.dropUploaded", { count: uploaded.length }) });
         onFilesUploaded?.();
       }
       if (skipped.length > 0) {
-        addNotice({ type: "warning", message: t("chat.dropAlreadyExists", { names: skipped.join(", ") }) });
+        addNotice({ type: "warning", message: t("chat.dropAlreadyExists", { names: names(skipped) }) });
       }
-      for (const failure of data.errors ?? []) {
-        addNotice({ type: "error", message: t("chat.dropFailed", { message: `${failure.name}: ${failure.error}` }) });
+      const errors = data.errors ?? [];
+      if (errors.length > 0) {
+        addNotice({ type: "error", message: t("chat.dropFailed", { message: names(errors.map((failure) => `${failure.name}: ${failure.error}`)) }) });
       }
     } catch (uploadError) {
-      addNotice({ type: "error", message: t("chat.dropFailed", { message: uploadError instanceof Error ? uploadError.message : String(uploadError) }) });
+      addNotice({ type: "error", message: t("chat.dropFailed", { message: errorMessage(uploadError) }) });
     }
   }, [addNotice, chatInputRef, newSessionCwd, onFilesUploaded, session?.cwd, t]);
 
-  const onDrop = useCallback(({ imageFiles, pathMentions, hasNonImageFiles, internalPaths, hasUnresolvedDirectory }: DropPayload, dataTransfer: DataTransfer) => {
-    if (imageFiles.length > 0) chatInputRef?.current?.addImages(imageFiles);
-
-    // Internal drags from the file explorer carry absolute paths that the
-    // agent resolves relative to the session cwd, so rewrite them as @mentions.
-    if (internalPaths.length > 0) {
-      const cwd = activeCwd ?? session?.cwd ?? undefined;
-      const mentions = internalPaths
-        .map(({ path, isDirectory }) => buildAtMentionText(getRelativeFilePath(path, cwd), isDirectory))
-        .join("");
-      if (mentions) chatInputRef?.current?.insertText(mentions);
+  const onDrop = useCallback((items: DroppedItem[], session?: SessionReferenceTarget, mention?: string) => {
+    // A dragged session row quotes it: it joins the composer as a chip and its
+    // token is written when the message is sent (#1716).
+    if (session) {
+      chatInputRef?.current?.addSessionReference(session);
       return;
     }
-
-    if (pathMentions) {
-      chatInputRef?.current?.insertPathMentions(pathMentions);
+    // A dragged explorer row: its @ mention, as the row's Mention button inserts it.
+    if (mention) {
+      chatInputRef?.current?.insertText(mention);
       return;
     }
-
-    // An OS folder dropped in a plain browser has no readable local path, so
-    // import its contents into the project and mention the created files.
-    if (hasUnresolvedDirectory) {
-      void importDroppedFolder(dataTransfer);
-      return;
-    }
-
-    // No resolvable path: fall back to uploading the non-image files into
-    // the working directory (#1101) instead of only warning.
-    if (hasNonImageFiles) {
-      const nonImageFiles = Array.from(dataTransfer.files).filter((file) => !file.type.startsWith("image/"));
-      if (nonImageFiles.length > 0) {
-        void uploadDroppedFiles(nonImageFiles);
-        return;
-      }
-      addNotice({ type: "warning", message: "Could not access the dropped item's local path in this browser" });
-    }
-  }, [activeCwd, addNotice, chatInputRef, importDroppedFolder, session?.cwd, uploadDroppedFiles]);
+    const { images, uploads } = splitDroppedItems(items);
+    if (images.length > 0) chatInputRef?.current?.addImages(images);
+    if (uploads.length > 0) void uploadDroppedItems(uploads);
+  }, [chatInputRef, uploadDroppedItems]);
 
   const onAttachFiles = useCallback((files: File[]) => {
     const images = files.filter((file) => file.type.startsWith("image/"));
     const others = files.filter((file) => !file.type.startsWith("image/"));
     if (images.length > 0) chatInputRef?.current?.addImages(images);
-    if (others.length > 0) void uploadDroppedFiles(others);
-  }, [chatInputRef, uploadDroppedFiles]);
+    if (others.length > 0) void uploadDroppedItems(others.map((file) => ({ kind: "file" as const, file })));
+  }, [chatInputRef, uploadDroppedItems]);
 
   const { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop } = useDragDrop(onDrop);
 
@@ -1268,6 +1217,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       slashCommands={slashCommands}
       slashCommandsLoading={slashCommandsLoading}
       onLoadSlashCommands={loadSlashCommands}
+      onGetArgumentCompletions={requestArgumentCompletions}
       extensionUiOpen={Boolean(extensionDialog || extensionCustomUi)}
       onBuiltinCommand={handleBuiltinSlashCommand}
       soundEnabled={soundEnabled}
@@ -1327,24 +1277,27 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         </div>
       )}
 
-      <div
-        style={{
-          position: "absolute",
-          top: 12,
-          left: 0,
-          right: isMobile ? 0 : CHAT_MINIMAP_WIDTH,
-          zIndex: 40,
-          display: "flex",
-          // Toasts live in the top-right corner
-          justifyContent: "flex-end",
-          padding: `0 ${CHAT_COLUMN_PADDING}px`,
-          pointerEvents: "none",
-        }}
-      >
-        <NoticeShelf notices={notices} floating onPauseChange={setNoticePaused} />
-      </div>
-
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {/* Inside the transcript's box, not the whole column: the shelf ends
+            above the composer and scrolls there instead of covering it (#1780). */}
+        <div
+          style={{
+            position: "absolute",
+            top: 12,
+            bottom: 12,
+            left: 0,
+            right: isMobile ? 0 : CHAT_MINIMAP_WIDTH,
+            zIndex: 40,
+            display: "flex",
+            // Toasts live in the top-right corner
+            justifyContent: "flex-end",
+            alignItems: "flex-start",
+            padding: `0 ${CHAT_COLUMN_PADDING}px`,
+            pointerEvents: "none",
+          }}
+        >
+          <NoticeShelf notices={notices} floating onPauseChange={setNoticePaused} />
+        </div>
         {extensionDialog && (
           <ExtensionDialog key={extensionDialog.id} request={extensionDialog} waitingCount={waitingExtensionDialogCount} onRespond={respondToExtensionUi} />
         )}
@@ -1393,7 +1346,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                 const msg = options.messageOverride ?? messages[idx];
                 if (msg.role === "custom" && msg.customType === SIDE_BOUNDARY_MESSAGE_TYPE) return <SideChatDivider key="side-chat-divider" />;
                 if (isHiddenCustomMessage(msg)) return null;
-                // pi's showCacheMissNotices (#1265): read from the stored message, not a turn view's copy.
+                // pi's notices.* (#1265): read from the stored message, not a turn view's copy.
                 const notices = options.withNotices === false ? [] : getTranscriptNotices(messages[idx]);
                 const isVisible = hasTurnRef(msg, turnAnchors[idx]);
                 const currentRefIdx = visibleRefIndexByMessage.get(idx);
@@ -1601,7 +1554,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                        {t("chat.loadEarlier")}
                     </div>
                   )}
-                  <div ref={attachTranscriptRows}>{rendered.slice(startIndex)}</div>
+                  <div ref={attachTranscriptRows} className="transcript-rows">{rendered.slice(startIndex)}</div>
                 </>
               );
             })()}
@@ -1761,7 +1714,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 function SideChatDivider() {
   const { t } = useI18n();
   return (
-    <div role="separator" className="my-4 flex items-center gap-3 text-xs" style={{ color: "var(--text-dim)" }}>
+    // Bottom margin only: the row above keeps its own gap (useSkipOffscreenRows).
+    <div role="separator" className="mb-4 flex items-center gap-3 text-xs" style={{ color: "var(--text-dim)" }}>
       <span className="h-px flex-1" style={{ background: "var(--border)" }} />
       <span>{t("sideChat.divider")}</span>
       <span className="h-px flex-1" style={{ background: "var(--border)" }} />
@@ -1776,7 +1730,7 @@ const StreamingReply = memo(function StreamingReply({ store, onCommit, toolResul
   toolResults: Map<string, ToolResultMessage>;
   modelNames: Record<string, string>;
   cwd?: string;
-  onOpenFile?: (filePath: string, page?: number) => void;
+  onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
 }) {
   const message = useStreamingSelector(store, selectStreamingMessage);
@@ -1808,6 +1762,19 @@ function NoticeShelf({ notices, floating = false, onPauseChange }: { notices: No
         // Right-anchored: every toast's right edge aligns here, widths extend leftward
         alignItems: "flex-end",
         marginBottom: floating ? 0 : 10,
+        // Never taller than the box it floats in, the transcript's above the
+        // composer: a stack that does not fit scrolls there (#1780). The scroll
+        // box clips, so its padding keeps the cards' shadows inside it.
+        ...(floating ? {
+          maxHeight: "100%",
+          overflowY: "auto",
+          overscrollBehavior: "contain",
+          scrollbarWidth: "thin",
+          padding: "4px 12px 24px",
+          marginTop: -4,
+          marginLeft: -12,
+          marginRight: -12,
+        } as const : {}),
       }}
     >
       {notices.map((notice, index) => {
@@ -1844,6 +1811,8 @@ function NoticeShelf({ notices, floating = false, onPauseChange }: { notices: No
               // so the toast itself must opt back into interactivity or hover events never reach it
               pointerEvents: "auto",
               marginBottom: index === notices.length - 1 ? 0 : 6,
+              // Each card keeps its height; the shelf scrolls instead of squeezing them
+              flexShrink: 0,
               overflow: "hidden",
               borderRadius: 14,
               border: "1px solid color-mix(in srgb, var(--border) 70%, transparent)",
