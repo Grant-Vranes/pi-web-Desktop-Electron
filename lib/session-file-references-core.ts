@@ -7,6 +7,7 @@ const SUBAGENT_TOOL_NAMES: ReadonlyArray<typeof SUBAGENT_CONTROL_TOOL_NAMES[numb
   "Agent",
   "get_subagent_result",
   "steer_subagent",
+  "stop_subagent",
 ];
 
 // pi's coding tools, as `CODING_TOOL_NAMES` in rpc-manager.ts lists them.
@@ -129,7 +130,7 @@ function collectEntryStrings(entry: SessionEntry, out: string[]): void {
   collectStrings(entry, out);
 }
 
-export function isFilePathReferencedByEntries(filePath: string, entries: SessionEntry[]): boolean {
+export function isFilePathReferencedByEntries(filePath: string, entries: readonly SessionEntry[]): boolean {
   for (const entry of entries) {
     const strings: string[] = [];
     collectEntryStrings(entry, strings);
@@ -138,7 +139,7 @@ export function isFilePathReferencedByEntries(filePath: string, entries: Session
   return false;
 }
 
-export function isBashOutputPathReferencedByEntries(filePath: string, entries: SessionEntry[]): boolean {
+export function isBashOutputPathReferencedByEntries(filePath: string, entries: readonly SessionEntry[]): boolean {
   return entries.some((entry) => (
     entry.type === "message"
     && entry.message.role === "bashExecution"

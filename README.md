@@ -13,17 +13,7 @@
 |                                                              |                                                              |
 
 
-<<<<<<< HEAD
 ## 本分支的增强
-=======
-- **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details.
-- **Two ways to branch**: **New session** creates an independent session file from an earlier message; **Edit from here** creates a branch inside the current session.
-- **Reference another session**: type `#` in the composer, choose a conversation, and include its bounded transcript as historical context in your message.
-- **Project file tools**: browse and upload files, inspect Git diffs, and preview source, Markdown, images, audio, PDFs, and DOCX files with automatic refresh.
-- **Git worktrees**: switch checkouts from the sidebar while keeping sessions from the same repository grouped together.
-- **Web-based configuration**: manage provider login and API keys, models, model tests, plugin packages, and skills without leaving Pi Web.
-- **English, Simplified Chinese, and Traditional Chinese UI**: Pi Web follows the browser language initially. Change it under Settings → General → Language.
->>>>>>> upstream/main
 
 ### 🖥 桌面端（Electron）
 
@@ -115,7 +105,6 @@ pi-web update [--check] # 更新全局 npm 安装
 
 | 参数 / 环境变量 | 作用 | 默认值 |
 | --- | --- | --- |
-<<<<<<< HEAD
 | `--help`、`-h` | 打印启动选项并退出 | — |
 | `--port <port>`、`-p <port>` 或 `PORT` | 服务器端口 | `30141` |
 | `--hostname <host>`、`-H <host>` 或 `PI_WEB_HOSTNAME` | 绑定地址 | `127.0.0.1` |
@@ -123,24 +112,12 @@ pi-web update [--check] # 更新全局 npm 安装
 | `PI_WEB_APP_NAME` | PWA manifest 的 `name` 和 `short_name`；去除首尾空白，空值使用默认值 | `Pi Web` |
 | `PI_WEB_SKIP_VERSION_CHECK=1` | 禁用 Pi Web 更新检查 | 未设置 |
 | `PI_WEB_ALLOWED_HOSTS` | 额外允许的精确代理或自定义主机名，逗号分隔 | 未设置 |
+| `PI_WEB_FRAME_ANCESTORS` | 允许将 Pi Web 嵌入 iframe 的其他来源，逗号分隔的 CSP 源，例如 `https://portal.example` 或 `http://localhost:*` | 仅同源 |
+| `PI_WEB_WORKTREE_BASE_SUFFIX` | 新 worktree 所在文件夹的后缀 | `-worktrees` |
 | `PI_WEB_PASSWORD` | 启用浏览器密码登录；API 客户端可用用户名 `pi` 的 Basic Auth | 不启用认证 |
 | `PI_WEB_IDLE_TIMEOUT_MS` | 会话空闲超时（毫秒），最大 `2147483647`；`0` 表示不超时；无效或超出范围的值使用默认值 | `600000`（10 分钟） |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | 扩展处理 `session_shutdown` 的最长时间（毫秒），超过后会话无论如何都会被释放，最大 `2147483647`；`0`、无效或超出范围的值使用默认值 | `5000`（5 秒） |
 | `PI_CODEMODE_MAX_WORKERS` | pi 同时运行的 codemode 脚本上限，整个服务器（含所有会话与子代理）共享；pi 默认为 `2`，pi-web 在变量未设置或为空时设为 `8`。每个脚本最多可用 256 MB | `8` |
-=======
-| `--help`, `-h` | Print startup options and exit | — |
-| `--port <port>`, `-p <port>`, or `PORT` | Server port | `30141` |
-| `--hostname <host>`, `-H <host>`, or `PI_WEB_HOSTNAME` | Bind hostname | `127.0.0.1` |
-| `--no-open` or `PI_WEB_NO_OPEN=1` | Do not open a browser automatically | Browser opens |
-| `PI_WEB_APP_NAME` | PWA manifest `name` and `short_name`; surrounding whitespace is trimmed, empty values use the default | `Pi Web` |
-| `PI_WEB_SKIP_VERSION_CHECK=1` | Disable Pi Web update checks | Unset |
-| `PI_WEB_ALLOWED_HOSTS` | Additional exact proxy or custom hostnames, comma-separated | Unset |
-| `PI_WEB_FRAME_ANCESTORS` | Other origins allowed to embed Pi Web in an iframe, comma-separated CSP sources such as `https://portal.example` or `http://localhost:*` | Same origin only |
-| `PI_WEB_PASSWORD` | Enable browser password login; API clients may use Basic Auth with username `pi` | Authentication disabled |
-| `PI_WEB_IDLE_TIMEOUT_MS` | Session idle timeout in milliseconds, up to `2147483647`; `0` disables idle shutdown; invalid or out-of-range values use the default | `600000` (10 min) |
-| `PI_WEB_SHUTDOWN_DEADLINE_MS` | How long extensions get to handle `session_shutdown` before a closing session is disposed anyway, in milliseconds up to `2147483647`; `0`, invalid or out-of-range values use the default | `5000` (5 s) |
-| `PI_CODEMODE_MAX_WORKERS` | pi's limit on codemode scripts running at once, shared by every session and subagent in the server; pi's own default is `2`, and pi-web sets `8` when the variable is unset or empty. Each script may use up to 256 MB | `8` |
->>>>>>> upstream/main
 
 也可以复制 `.env.example` 为 `.env.local` 固定项目本地的端口等默认值；`npm run dev`、`npm run desktop:dev`、`npm run start` 都会读取它，CLI 参数与已导出的环境变量优先。
 
@@ -200,6 +177,15 @@ npx @agegr/pi-web@latest
 - **共享配置**：模型面板使用 pi 的模型、设置与凭据存储，两边的修改彼此可见；已打开的会话在选择模型后会应用保存后的修改。
 - **文件访问边界**：文件浏览器仅限 Pi Web 中选择过的工作目录，以及它已知的项目或会话根目录，不是通用的文件系统浏览器。
 - **Git worktree**：本分支的 worktree 位于仓库内 `.worktrees/` 下（自动写入 `.gitignore`），上游写法见 [Worktrees in Pi Web](./docs/worktrees.md)。
+- **扩展的 Web 卡片**：pi 扩展可以把工具调用和命令画成聊天或侧边标签页中的卡片，同时保留其在 pi CLI 中的 TUI。可以试用两个示例，然后新建会话，它会提示运行方式：
+
+  ```bash
+  pi install npm:@agegr/pi-ask-user
+  pi install npm:@agegr/pi-tic-tac-toe
+  ```
+
+  `/ask-user-demo` 会让智能体在卡片中以选择题形式提问；`/tic-tac-toe` 打开一个与智能体对弈的棋盘。自行编写见 [集成钩子](./docs/integrations.md#web-cards-for-extension-tools-and-commands)。
+- **pi 插件**：为 pi CLI 编写的插件可直接使用。安装方式、显示位置以及与终端的差异见 [在 Pi Web 中使用 pi 插件](./docs/extensions.md)。
 - **集成钩子**：嵌入 Pi Web 的应用可以替换会话行的上下文菜单，服务端 pi 扩展可以阻止会话空闲关闭，详见 [Integration Hooks](./docs/integrations.md)。
 
 ## 开发
@@ -254,7 +240,6 @@ Register once per active extension session and call the returned idempotent
 must be synchronous, cheap, and scoped to the supplied exact session id or
 file. Provider errors fail safe by preserving that session. This lease only
 affects automatic idle eviction; explicit shutdown and Stop fallback cleanup
-Explicit shutdown and Stop fallback cleanup
 still take precedence.
 
 

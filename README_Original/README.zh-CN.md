@@ -139,7 +139,6 @@ npm run lint
 
 日常开发时不要运行 `next build` 或 `npm run build`。它们会写入 `.next/`，可能干扰开发服务器；仅在发布流程中执行构建。
 
-<<<<<<<< HEAD:README_Original/README.zh-CN.md
 ## 桌面端（Electron）
 
 仓库在 `desktop/` 下包含一个 Electron 封装，用于在本地启动 Pi Web，并提供托盘/后台行为以及原生的会话行右键菜单集成。
@@ -184,13 +183,10 @@ npm run desktop:dist
 >
 > `.build-tmp/` 已在 `.gitignore` 中忽略。
 
-贡献者文档：[国际化](./docs/i18n.md)和[发布流程](./docs/release.md)。
-========
+
 开始做新功能之前，请先阅读[参与贡献](./CONTRIBUTING.zh-CN.md)，了解哪些改动在范围内以及提交 PR 前的检查项。
 
-贡献者文档：[国际化](./i18n.md)和[发布流程](./release.md)。
->>>>>>>> upstream/main:docs/README.zh-CN.md
-
+贡献者文档：[国际化](./docs/i18n.md)和[发布流程](./docs/release.md)。
 ## 仓库结构
 
 ```text

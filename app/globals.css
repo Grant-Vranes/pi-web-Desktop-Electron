@@ -40,6 +40,9 @@
   --color-assistant-bg: var(--assistant-bg);
   --color-tool-bg: var(--tool-bg);
   --color-bg-subtle: var(--bg-subtle);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
   --font-mono-font: var(--font-mono);
 }
 
@@ -58,12 +61,40 @@
   --accent: #245bce;
   --accent-hover: #1d4ed8;
   --accent-contrast: #ffffff;
-  --user-bg: #eff6ff;
+  --user-bg: #f7f8fa;
   --assistant-bg: #ffffff;
   --tool-bg: #f9fafb;
   --bg-subtle: rgba(0,0,0,0.03);
   --chat-content-max-width: 820px;
   --chat-content-font-size: 14px;
+}
+
+/* Light only: the user turn is a neutral card, not a blue one. Other themes
+   keep the blue hairline (MessageView falls back to it). */
+[data-theme="light"] {
+  --user-border: var(--border);
+}
+
+/* Status colors for text and borders: errors, warnings, successes. Each reads at
+   WCAG AA (4.5:1) on every theme's background and panel. Light themes take the
+   darker set; html.dark (every dark theme) the lighter one. Filled backgrounds
+   behind white text keep their own colors. */
+:root {
+  --danger: #b71c1c;
+  --warning: #9a4a00;
+  --success: #166534;
+}
+html.dark {
+  --danger: #ff8a8a;
+  --warning: #fbbf24;
+  --success: #4ade80;
+}
+
+/* A diff's changed lines (tool cards and the file viewer alike): a tint of the change's
+   color under the line, the line's mark and text in --success / --danger. */
+:root {
+  --diff-added-bg: rgba(34, 197, 94, 0.12);
+  --diff-removed-bg: rgba(248, 113, 113, 0.13);
 }
 
 html.dark,
@@ -301,6 +332,11 @@ html[data-theme="zenburn"],
   --assistant-bg: #3f3f3f;
   --tool-bg: #3a3a3a;
   --bg-subtle: rgba(220,220,204,0.04);
+  /* Its red+2, green+3 and orange: the dark themes' red falls under AA on a removed
+     diff line here, on a background lighter than theirs. */
+  --danger: #ecb3b3;
+  --success: #afd8af;
+  --warning: #dfaf8f;
 }
 
 /* WebKit reports dvh/innerHeight without the status-bar strip for installed
@@ -357,6 +393,102 @@ html.dark .catppuccin-file-icon {
   box-sizing: border-box;
 }
 
+/*
+ * Motion, one vocabulary for the app. What the hand turns on shows at once:
+ * a hover, a press, keyboard focus, a list's active option. What it leaves
+ * fades out (--motion-hover-out), so a pointer sweeping a list leaves a
+ * short trail instead of a strobe and never waits on a fade to see what is
+ * under it. In the base layer at zero specificity: a component's own
+ * transition, Tailwind's utilities and inline styles all win. `.hover-fade`
+ * opts in an element no role names (a row drawn by a div).
+ */
+:root {
+  --motion-hover-out: 150ms;
+  --motion-open: 140ms;
+  --motion-dialog: 180ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer base {
+  :where(button, a[href], summary, label, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="switch"], [role="treeitem"], .hover-fade) {
+    transition-property: color, background-color, border-color, box-shadow, opacity, text-decoration-color;
+    transition-duration: var(--motion-hover-out);
+    transition-timing-function: ease-out;
+  }
+
+  :where(button, a[href], summary, label, [role="button"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="switch"], [role="treeitem"], .hover-fade):where(:hover, :active, :focus-visible, [aria-selected="true"]) {
+    transition-duration: 0s;
+  }
+}
+
+/* A theme switch repaints every color in the same frame (hooks/useTheme.ts). */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
+/*
+ * Opening. A surface the user opens (a menu, a dropdown, a top panel, a
+ * dialog) comes in from its trigger's side, 4px and faded, or a dialog from
+ * 97% of its size. A list that follows typing (the composer's completions)
+ * shows at once, and closing is instant: the next thing never waits on the
+ * last. The individual transform properties (translate, scale) leave a
+ * surface's own `transform` alone (a dropdown placed above its trigger).
+ */
+.motion-open-down {
+  animation: motion-open-down var(--motion-open) var(--motion-ease);
+}
+
+.motion-open-up {
+  animation: motion-open-up var(--motion-open) var(--motion-ease);
+}
+
+.motion-open-dialog {
+  animation: motion-open-dialog var(--motion-dialog) var(--motion-ease);
+}
+
+/* A dialog's backdrop: only its shade fades in, not the dialog it holds. */
+.motion-open-backdrop {
+  animation: motion-open-backdrop var(--motion-dialog) ease-out;
+}
+
+@keyframes motion-open-down {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+@keyframes motion-open-up {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+
+@keyframes motion-open-dialog {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@keyframes motion-open-backdrop {
+  from {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-open-down,
+  .motion-open-up,
+  .motion-open-dialog,
+  .motion-open-backdrop {
+    animation: none;
+  }
+}
+
 html, body {
   width: 100%;
   height: 100vh;
@@ -371,6 +503,17 @@ html, body {
   font-weight: var(--font-ui-weight);
   font-size: 14px;
   overscroll-behavior: none;
+}
+
+/* A pinch-zoomed page pans its visual viewport, and on Safari the root's
+   overflow lock can hold that pan back. Release the lock only while the page
+   is zoomed in (`html[data-zoomed]`, from `visualViewport.scale`); at 100% the
+   document keeps its original lock, and with it the pane boundaries that the
+   lock already contains. */
+html[data-zoomed],
+html[data-zoomed] body {
+  overflow: visible;
+  overscroll-behavior: auto;
 }
 
 body {
@@ -459,6 +602,9 @@ html.dark {
 .ansi-bright-magenta-bg { background-color: var(--ansi-bright-magenta); }
 .ansi-bright-cyan-bg { background-color: var(--ansi-bright-cyan); }
 .ansi-bright-white-bg { background-color: var(--ansi-bright-white); }
+/* Reverse video (SGR 7): the default colours swapped. A reversed run's own
+   colours are already on the other plane (splitReverseVideo() in lib/ansi.ts). */
+.ansi-reverse { color: var(--bg); background-color: var(--text); }
 
 /* Scroll-edge fades: a scroller with more content past an edge fades its last
    pixels there, so a cut row or column reads as "more this way". A
@@ -514,8 +660,12 @@ html.dark {
   /* Tables that scroll sideways (code fences wrap instead). */
   .markdown-table-wrap {
     --scroll-fade-size: 28px;
+    --scroll-fade-direction: to right;
     animation-timeline: scroll(self inline);
-    mask-image: linear-gradient(to right, transparent, #000 var(--scroll-fade-start), #000 calc(100% - var(--scroll-fade-end)), transparent);
+    mask-image: linear-gradient(var(--scroll-fade-direction), transparent, #000 var(--scroll-fade-start), #000 calc(100% - var(--scroll-fade-end)), transparent);
+  }
+  .markdown-table-wrap:dir(rtl) {
+    --scroll-fade-direction: to left;
   }
 }
 
@@ -610,13 +760,13 @@ html.dark {
 .web-login-error {
   min-height: 17px;
   margin: 7px 4px 0;
-  color: #dc2626;
+  color: var(--danger);
   font-size: 11px;
   line-height: 17px;
 }
 
 html.dark .web-login-error {
-  color: #f87171;
+  color: var(--danger);
 }
 
 .web-login-form button {
@@ -652,6 +802,22 @@ html.dark .web-login-error {
   cursor: not-allowed;
 }
 
+/* The reveal toggle sits beside the password field: a quiet icon button, not
+   the accent-filled submit. */
+.web-login-form .web-login-reveal {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.web-login-form .web-login-reveal:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 /* The terminal has its own light/dark choice (lib/terminal-theme.ts), apart
    from the app theme. Its backgrounds match the xterm palettes there. */
 .terminal-panel {
@@ -669,7 +835,7 @@ html.dark .web-login-error {
   --terminal-error-text: #fca5a5;
   --terminal-scrollbar: 156, 163, 175;
   display: grid;
-  grid-template-rows: 38px auto minmax(0, 1fr);
+  grid-template-rows: 35px auto minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -698,9 +864,9 @@ html.dark .web-login-error {
 .terminal-panel-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-width: 0;
-  padding: 0 10px 0 13px;
+  gap: 8px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--terminal-border);
   background: var(--terminal-header-bg);
   color: var(--terminal-muted);
@@ -712,20 +878,23 @@ html.dark .web-login-error {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 6px;
+  gap: 4px;
 }
 
+/* Cut at its left like the project picker's path (.project-picker-path):
+   the folder name at the end is the part that matters. */
 .terminal-panel-path {
-  display: flex;
-  align-items: center;
+  flex: 1 1 auto;
   min-width: 0;
-  gap: 8px;
-}
-
-.terminal-panel-path span:last-child {
   overflow: hidden;
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+  direction: rtl;
+}
+
+.terminal-panel-path > span {
+  unicode-bidi: plaintext;
 }
 
 .terminal-status-dot {
@@ -740,13 +909,18 @@ html.dark .web-login-error {
 .terminal-status-dot.is-exited,
 .terminal-status-dot.is-error { background: #f87171; }
 
+/* The header's size, spacing and 24px buttons match the file viewer's
+   toolbar (.file-viewer-toolbar, .file-viewer-icon-button): both head a
+   right-panel tab. Only the colors follow the terminal's own theme. */
 .terminal-panel-header button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 27px;
-  flex-shrink: 0;
-  padding: 0 8px;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  padding: 0;
   border: 1px solid var(--terminal-button-border);
   border-radius: 5px;
   background: transparent;
@@ -762,9 +936,19 @@ html.dark .web-login-error {
   font-size: 11px;
 }
 
-.terminal-panel-header button:hover {
+.terminal-panel-header button:not(:disabled):hover {
   background: var(--terminal-hover-bg);
   color: var(--terminal-strong);
+}
+
+.terminal-panel-header button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.terminal-panel-header button:focus-visible {
+  outline: 2px solid var(--terminal-accent);
+  outline-offset: -2px;
 }
 
 .terminal-panel-error {
@@ -825,6 +1009,44 @@ html[data-keyboard-open] .terminal-extra-keys {
   background: var(--terminal-hover-bg);
 }
 
+/* The Paste key, two rows tall after the seven columns. */
+.terminal-extra-keys.has-paste {
+  grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.3fr);
+}
+
+.terminal-extra-keys .terminal-extra-keys-paste {
+  grid-column: 8;
+  grid-row: 1 / span 2;
+  border-left: 1px solid var(--terminal-border);
+}
+
+/* Press-and-hold Paste on a touch screen (lib/terminal-touch-paste.ts). WebKit shows no
+   edit menu for a text box that cannot be selected or is transparent, so xterm's hidden
+   text box is made editable and drawn with nothing visible instead of `opacity: 0`. */
+.terminal-xterm .xterm.touch-paste .xterm-helper-textarea {
+  opacity: 1;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
+/* Under the finger while a touch lasts: `!important` beats the inline position xterm
+   gives it at the cursor. */
+.terminal-xterm .xterm.touch-paste.touch-paste-held .xterm-helper-textarea {
+  left: var(--touch-paste-x) !important;
+  top: var(--touch-paste-y) !important;
+  width: 44px !important;
+  height: 44px !important;
+  z-index: 20 !important;
+}
+
 .terminal-extra-keys .is-rotated {
   display: inline-block;
   transform: rotate(90deg);
@@ -832,6 +1054,24 @@ html[data-keyboard-open] .terminal-extra-keys {
 
 .terminal-extra-keys button.is-active {
   color: var(--terminal-accent);
+}
+
+/* The same keys as an extension custom panel's last row (ExtensionCustomPanel in
+   ChatWindow.tsx) and a long-lived UI's panel tab (LongLivedUiTab.tsx), in the app
+   theme, not the terminal's. The floating panel sits above the composer, away from
+   the screen's bottom edge; the tab reaches it, so it keeps the safe-area padding. */
+.extension-custom-panel .terminal-extra-keys,
+.long-lived-ui-tab .terminal-extra-keys {
+  --terminal-border: var(--border);
+  --terminal-header-bg: var(--bg);
+  --terminal-hover-bg: var(--bg-hover);
+  --terminal-key: var(--text);
+  --terminal-accent: var(--accent);
+  flex-shrink: 0;
+}
+
+.extension-custom-panel .terminal-extra-keys {
+  padding-bottom: 0;
 }
 
 .terminal-xterm-host {
@@ -962,18 +1202,6 @@ html[data-keyboard-open] .terminal-extra-keys {
   background: transparent;
 }
 
-.extension-widget-panel-heading {
-  height: 26px;
-  padding: 5px 12px 0;
-  overflow: hidden;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* The widget triggers and the status line are one row that scrolls sideways as a
    whole. The expanded panel sits above it and stays put. */
 .extension-status-row {
@@ -1053,7 +1281,6 @@ html[data-keyboard-open] .terminal-extra-keys {
 
 button.extension-widget-trigger {
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
 }
 
 button.extension-widget-trigger:hover,
@@ -1111,13 +1338,53 @@ button.extension-widget-trigger:focus-visible {
 
 .extension-widget-content {
   margin: 0;
-  padding: 3px 12px 8px;
+  padding: 8px 12px;
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: calc(14px + var(--chat-font-size-offset, 0px));
   line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+/* A custom footer or header is a terminal component's lines: columns stay aligned, a line
+   wider than the page scrolls sideways. */
+.extension-footer,
+.extension-header {
+  margin: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: calc(13px + var(--chat-font-size-offset, 0px));
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.extension-status-shelf.has-footer {
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+
+.extension-status-shelf.has-footer > .extension-status-line,
+.extension-status-shelf.has-footer > .extension-status-row {
+  flex: 0 0 auto;
+}
+
+.extension-footer {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 6px 12px;
+}
+
+.extension-status-shelf.has-status .extension-footer,
+.extension-status-shelf.has-widgets .extension-footer {
+  border-top: 1px solid var(--border);
+}
+
+.extension-header {
+  padding: 0 0 12px;
 }
 
 .extension-status-line {
@@ -1172,7 +1439,6 @@ button.extension-widget-trigger:focus-visible {
   line-height: 1.45;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
 }
 
 .extension-status-command:hover:not(:disabled) {
@@ -1276,6 +1542,17 @@ pre, code {
   color: var(--text);
   word-break: break-word;
 }
+/* Use each bidi paragraph's first strong character, including after a hard break. */
+.markdown-bidi :is(p, h1, h2, h3, h4, h5, h6, li, th, td):not([dir]) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+/* Text order is local, but alignment follows the marker or column.
+   Chromium only accepts the prefixed value. */
+.markdown-bidi :is(li, li > p, th, td):not([dir]) {
+  text-align: -webkit-match-parent;
+  text-align: match-parent;
+}
 .markdown-body p { margin: 0 0 8px; }
 .markdown-body p:last-child { margin-bottom: 0; }
 /* A reply ending in a list, code block or table kept that block's bottom
@@ -1294,13 +1571,13 @@ pre, code {
 .markdown-body h2 { font-size: 1.08em; }
 .markdown-body h3 { font-size: 0.98em; color: color-mix(in srgb, var(--text) 88%, var(--text-muted)); }
 .markdown-body ul, .markdown-body ol {
-  padding-left: 22px;
+  padding-inline-start: 22px;
   margin: 5px 0 8px;
   list-style-position: outside;
 }
 /* Room for the widest bold "N. " marker; MarkdownBody sets the digit count. */
-.markdown-body ol { padding-left: calc(0.8em + var(--ol-marker-digits, 2) * 0.62em); }
-.markdown-body li { margin: 3px 0; padding-left: 2px; }
+.markdown-body ol { padding-inline-start: calc(0.8em + var(--ol-marker-digits, 2) * 0.62em); }
+.markdown-body li { margin: 3px 0; padding-inline-start: 2px; }
 .markdown-body ul > li { list-style-type: disc; }
 .markdown-body ol > li { list-style-type: decimal; }
 .markdown-body li > p { margin: 0; }
@@ -1361,20 +1638,20 @@ pre, code {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
 }
 .markdown-body .contains-task-list {
-  padding-left: 0;
+  padding-inline-start: 0;
   list-style: none;
 }
 .markdown-body .task-list-item {
   display: block;
   position: relative;
-  padding-left: 25px;
+  padding-inline-start: 25px;
 }
 .markdown-body .task-list-item::marker { content: ""; }
 .markdown-body .task-list-item > input[type="checkbox"],
 .markdown-body .task-list-item > p:first-child > input[type="checkbox"]:first-child {
   appearance: none;
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0.35em;
   width: 14px;
   height: 14px;
@@ -1400,11 +1677,9 @@ pre, code {
   transform: rotate(45deg) translateY(-1px);
 }
 .markdown-body blockquote {
-  border-left: 3px solid color-mix(in srgb, var(--border) 75%, var(--text-muted));
-  border-radius: 0 6px 6px 0;
+  border-inline-start: 3px solid color-mix(in srgb, var(--border) 75%, var(--text-muted));
   margin: 6px 0;
   padding: 6px 11px;
-  background: var(--bg-subtle);
   color: var(--text-muted);
 }
 .markdown-table-frame {
@@ -1431,7 +1706,7 @@ pre, code {
   border: 0;
   border-bottom: 1px solid var(--border);
   padding: 6px 10px;
-  text-align: left;
+  text-align: start;
   vertical-align: top;
 }
 .markdown-body tr:last-child td { border-bottom: 0; }
@@ -1440,7 +1715,6 @@ pre, code {
   color: color-mix(in srgb, var(--text) 88%, var(--text-muted));
   font-weight: 650;
 }
-.markdown-body tbody tr:nth-child(even) td { background: var(--bg-subtle); }
 .markdown-body hr {
   border: none;
   height: 1px;
@@ -1689,6 +1963,27 @@ pre, code {
 .extension-dialog-measuring .markdown-code-line-text {
   white-space: pre;
 }
+/* An extension dialog's title keeps the header's tighter line height, and its
+   paragraphs the line indents keepTextLayout restores (a tree, aligned columns).
+   Its opening paragraph is the question and stays bold, as a plain title was;
+   a table or list after it reads at normal weight. */
+.markdown-body.extension-dialog-title {
+  line-height: 1.45;
+}
+.extension-dialog-title p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+/* A blank line between paragraphs stays a line high, as in the TUI. */
+.extension-dialog-title p + p {
+  margin-top: 1.45em;
+}
+.extension-dialog-title > :first-child {
+  margin-top: 0;
+}
+.extension-dialog-title > p:first-child {
+  font-weight: 650;
+}
 .markdown-code-header {
   padding: 5px 10px;
   background: var(--bg-panel);
@@ -1784,11 +2079,12 @@ pre, code {
   height: auto;
 }
 /* An SVG with only a viewBox has a ratio but no size, so it would fill the
-   column: cap its height like a diagram's. */
+   column: cap its height at a Mermaid preview's (.mermaid-preview-button), so a
+   tall diagram is not shrunk below what a Mermaid one of the same shape gets. */
 .svg-block-image {
   width: auto;
   max-width: 100%;
-  max-height: min(360px, 50dvh);
+  max-height: min(600px, 60dvh);
 }
 .svg-block-image.is-unsized {
   width: 100%;
@@ -1829,6 +2125,21 @@ pre, code {
   background: rgba(0, 0, 0, 0.72);
 }
 
+/* A modal <dialog>'s shade fades in as the other backdrops do (Motion,
+   above). Literal timing: before Chrome 122 ::backdrop inherits no custom
+   properties. */
+.image-preview-dialog::backdrop,
+.mermaid-zoom-dialog::backdrop {
+  animation: motion-open-backdrop 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-preview-dialog::backdrop,
+  .mermaid-zoom-dialog::backdrop {
+    animation: none;
+  }
+}
+
 .image-preview-image {
   display: block;
   max-width: 100%;
@@ -1856,7 +2167,6 @@ pre, code {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 0.12s, color 0.12s;
 }
 
 .image-preview-close:hover {
@@ -2135,6 +2445,64 @@ pre, code {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
+/* The file viewer's editor (ADR 0009): a plain textarea in the source view's type. */
+.file-text-editor {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 6px 12px 24px;
+  box-sizing: border-box;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-weight: var(--font-mono-weight);
+  font-size: 13px;
+  line-height: 1.6;
+  tab-size: 4;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.file-text-editor.is-wrapped {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* iOS zooms into a field under 16px when it is focused. */
+@media (pointer: coarse) {
+  .file-text-editor {
+    font-size: 16px;
+  }
+}
+
+.file-editor-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--warning);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.file-editor-notice .file-viewer-mode-switch {
+  margin-left: auto;
+}
+
+.file-editor-notice .file-viewer-mode-button {
+  background: transparent;
+  color: var(--text-muted);
+}
+
 .file-viewer-load-more {
   position: absolute;
   z-index: 2;
@@ -2301,7 +2669,6 @@ pre, code {
   color: var(--accent);
   font-weight: 600;
   text-decoration: none;
-  transition: background 0.12s;
 }
 
 .new-session-update:hover,
@@ -2388,7 +2755,6 @@ pre, code {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
 }
 
 /* Above a fresh composer (inline): no box until hovered or open, 12px, the
@@ -2649,13 +3015,15 @@ pre, code {
   color: var(--text);
 }
 
-.file-viewer-icon-button:disabled {
+.file-viewer-icon-button:disabled,
+.file-viewer-icon-button[aria-disabled="true"] {
   color: var(--text-dim);
   cursor: not-allowed;
   opacity: 0.55;
 }
 
-.file-viewer-icon-button:disabled:hover {
+.file-viewer-icon-button:disabled:hover,
+.file-viewer-icon-button[aria-disabled="true"]:hover {
   background: transparent !important;
   color: var(--text-dim);
 }
@@ -2678,7 +3046,8 @@ pre, code {
 }
 
 @media (max-width: 380px) {
-  .file-viewer-toolbar {
+  .file-viewer-toolbar,
+  .terminal-panel-header {
     gap: 6px !important;
     padding-inline: 8px !important;
   }
@@ -3901,7 +4270,9 @@ span.token.table {
     min-width: 0;
   }
 }
-.file-panel-expand-button {
+/* The right panel's own buttons at the end of its tab bar. Phones drop
+   .file-panel-expand-button: the panel is full width there already. */
+.right-panel-header-button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3915,11 +4286,11 @@ span.token.table {
   color: var(--text);
   cursor: pointer;
 }
-.file-panel-expand-button:hover,
-.file-panel-expand-button[aria-pressed="true"] {
+.right-panel-header-button:hover,
+.right-panel-header-button[aria-pressed="true"] {
   color: var(--accent);
 }
-.file-panel-expand-button:focus-visible {
+.right-panel-header-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }

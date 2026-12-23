@@ -17,7 +17,7 @@ import { isRecord } from "./is-record";
 export const SUBAGENT_META_TYPE = "pi-web:subagent";
 export const SUBAGENT_STATUS_TYPE = "pi-web:subagent-status";
 export const SUBAGENT_RESULT_TYPE = "pi-web:subagent-result";
-export const SUBAGENT_CONTROL_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent"] as const;
+export const SUBAGENT_CONTROL_TOOL_NAMES = ["Agent", "get_subagent_result", "steer_subagent", "stop_subagent"] as const;
 
 export type SubagentStatus = SubagentSessionStatus;
 export type SubagentCodemode = "inherit" | "on" | "off";
@@ -656,6 +656,11 @@ function subagentMetadataData(entries: readonly SessionEntry[]): ValidSubagentMe
   const data = metaEntry.data;
   if (data.version !== 1 || typeof data.parentSessionId !== "string" || typeof data.parentSessionPath !== "string") return null;
   return data as ValidSubagentMetadataData;
+}
+
+/** The session that spawned this child, from its metadata entry. */
+export function readSubagentParentSessionId(entries: readonly SessionEntry[]): string | null {
+  return subagentMetadataData(entries)?.parentSessionId ?? null;
 }
 
 export function hasSubagentResourceSnapshot(entries: readonly SessionEntry[]): boolean {

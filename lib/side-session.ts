@@ -2,10 +2,14 @@
  * Side chats (ADR 0007): a focused detour beside the main chat. A side chat is
  * a normal session forked from a parent's active tip (`createSideSession()` in
  * `lib/session-fork.ts`) with three differences, all decided here: a
- * `pi-web:side` entry hides it in its parent's family, it keeps only the
- * parent's read-mostly built-in tools, and a hidden message marks where the
- * inherited history ends. The prompt is not touched, so providers with native
- * mid-conversation updates keep the cached prefix.
+ * `pi-web:side` entry hides it in its parent's family, and a hidden message
+ * marks where the inherited history ends. Its request sends the parent's
+ * full tool list (so its prompt prefix matches the parent's and reuses the
+ * parent's cache) but runs only the parent's read-mostly built-in tools,
+ * enforced at call time by the policy extension in `lib/side-tool-policy.ts`.
+ * It loads pi-web's `codemode` built-in as its parent does, so a Code mode
+ * parent's declarations stay the same too. The prompt is not touched, so
+ * providers with native mid-conversation updates keep the cached prefix.
  */
 
 import { getCurrentTools } from "@earendil-works/pi-ai";
@@ -14,8 +18,19 @@ import type { SessionEntry } from "./types";
 
 export const SIDE_META_TYPE = "pi-web:side";
 
-/** The tools a side chat may keep of its parent's. */
+/**
+ * The tools a side chat may run of its parent's. Its request still names the
+ * parent's full loadout (sideRequestToolNames) to keep the prompt cache warm;
+ * the policy extension in `lib/side-tool-policy.ts` blocks calls to the rest.
+ */
 export const SIDE_TOOLS: readonly string[] = ["read", "bash", "powershell", "grep", "find", "ls"];
+
+/**
+ * Code mode runs in a side chat when its parent ran it: its scripts call tools through
+ * pi's tool pipeline, so the policy blocks a script's calls to the others as it blocks
+ * direct ones. Under `codemode.mode: "only"` it is the model's only way to reach them.
+ */
+const CODEMODE_TOOL = "codemode";
 
 /** What pi's default tools leave when a parent recorded no tools (older transcripts). */
 const SIDE_FALLBACK_TOOLS: readonly string[] = ["read", "bash"];
@@ -27,6 +42,17 @@ const SIDE_FALLBACK_TOOLS: readonly string[] = ["read", "bash"];
  * updates into the head. So it has to say it is not the user speaking.
  */
 export const SIDE_BOUNDARY_TEXT = "[Side chat] This is a note from the app, not from the user. Everything above is inherited from a parent session as background, frozen when this side chat started. It is not your current task, and work left unfinished in it is not yours to continue. Only messages after this note are active.";
+
+/**
+ * The note, naming the tools the side chat runs. The request carries the
+ * parent's full tool list, so the model sees tools that are not available
+ * here; the note says which run.
+ */
+export function sideBoundaryText(permittedTools: readonly string[]): string {
+  return permittedTools.length > 0
+    ? `${SIDE_BOUNDARY_TEXT} Your tool list also includes the parent session's tools; in this side chat only ${permittedTools.join(", ")} run, and calls to the others${permittedTools.includes(CODEMODE_TOOL) ? ", from codemode scripts too," : ""} are rejected.`
+    : SIDE_BOUNDARY_TEXT;
+}
 
 type SideMetadata = { version: 1; parentSessionId: string; createdAt: string };
 
@@ -63,11 +89,11 @@ export function createSideMetadataEntry(parentSessionId: string, id: string, par
 }
 
 /** The hidden message a new side chat ends its inherited history with. */
-export function createSideBoundaryEntry(id: string, parentId: string) {
+export function createSideBoundaryEntry(id: string, parentId: string, permittedTools: readonly string[] = []) {
   return {
     type: "custom_message",
     customType: SIDE_BOUNDARY_MESSAGE_TYPE,
-    content: SIDE_BOUNDARY_TEXT,
+    content: sideBoundaryText(permittedTools),
     display: false,
     id,
     parentId,
@@ -79,23 +105,42 @@ export function createSideBoundaryEntry(id: string, parentId: string) {
  * The entries a side chat added itself: inherited ones are older than its
  * creation. Usage is counted on these, or the parent's would count twice.
  */
-export function sideOwnEntries<T extends { timestamp?: string }>(entries: readonly T[]): readonly T[] {
-  const createdAt = readSideMetadata(entries as unknown as SessionEntry[])?.createdAt;
+export function sideOwnEntries<T extends SessionEntry>(entries: readonly T[]): readonly T[] {
+  const createdAt = readSideMetadata(entries)?.createdAt;
   return createdAt ? entries.filter((entry) => (entry.timestamp ?? "") > createdAt) : entries;
 }
 
 /**
- * A side chat's tools, which `startRpcSession()` passes as pi's allow-list, so
- * nothing else registers, every extension, MCP, Code mode and subagent tool
- * included: the ones its transcript gives it, a pin first, then the loadout pi
- * recorded, cut down to `SIDE_TOOLS`. Never more than the parent had, so a
- * Read-only parent stays without a shell. Reopening reads the same answer back
- * from the side chat's own transcript.
+ * The tools a side chat's request names: the loadout pi recorded on the
+ * branch, unchanged, so the request's tool list matches what the parent last
+ * sent and the parent's prompt prefix, cache included, is reused. A pin is not
+ * that list: pi-web carries extension tools beside a pin's coding tools, and a
+ * pin set after the branch point never reached the branch. The pin is the
+ * answer only when nothing was recorded; `undefined` when neither is there
+ * (older transcripts): pi's default loadout then, which is what the parent ran.
+ * What runs is `sideExecutableToolNames()`, where the pin does win.
  */
-export function sideToolNames(
+export function sideRequestToolNames(
+  pinned: readonly string[] | undefined,
+  systemMessages: Parameters<typeof getCurrentTools>[0],
+): readonly string[] | undefined {
+  const recorded = systemMessages.length > 0 ? getCurrentTools(systemMessages).map((tool) => tool.name) : undefined;
+  return recorded ?? pinned;
+}
+
+/**
+ * The tools a side chat may run of that loadout: it, cut down to `SIDE_TOOLS`,
+ * and `codemode` when the parent's recorded loadout has it and its scripts have
+ * one of those to call. The policy extension in `lib/side-tool-policy.ts`
+ * enforces this at call time, scripts' calls included, and sideBoundaryText()
+ * names it in the boundary message. Never more than the parent had, so a
+ * Read-only parent stays without a shell.
+ */
+export function sideExecutableToolNames(
   pinned: readonly string[] | undefined,
   systemMessages: Parameters<typeof getCurrentTools>[0],
 ): string[] {
   const recorded = systemMessages.length > 0 ? getCurrentTools(systemMessages).map((tool) => tool.name) : undefined;
-  return (pinned ?? recorded ?? SIDE_FALLBACK_TOOLS).filter((name) => SIDE_TOOLS.includes(name));
+  const runnable = (pinned ?? recorded ?? SIDE_FALLBACK_TOOLS).filter((name) => SIDE_TOOLS.includes(name));
+  return runnable.length > 0 && recorded?.includes(CODEMODE_TOOL) ? [...runnable, CODEMODE_TOOL] : runnable;
 }

@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         style={{
           margin: 16,
           padding: 16,
-          border: "1px solid color-mix(in srgb, #f87171 40%, var(--border))",
+          border: "1px solid color-mix(in srgb, var(--danger) 40%, var(--border))",
           borderRadius: 8,
           background: "color-mix(in srgb, #f87171 5%, var(--bg))",
           color: "var(--text)",

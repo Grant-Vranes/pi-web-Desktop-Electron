@@ -82,6 +82,25 @@ export function groupModelOptions(options: ModelSelectorOption[]): ModelSelector
   return groups;
 }
 
+/**
+ * A picked row closes the menu. Another model, or any pick while the current one was chosen
+ * automatically, changes the model; the current model again is reapplied where the owner can.
+ */
+export function chooseModelOption(
+  option: ModelSelectorOption,
+  selector: Pick<ModelSelectorProps, "value" | "isAutoSelection" | "onChange" | "onReselect"> & {
+    setOpen: (open: boolean) => void;
+    setFilter: (filter: string) => void;
+  },
+): void {
+  const { value, isAutoSelection, setOpen, setFilter, onChange, onReselect } = selector;
+  const active = option.modelId === value?.modelId && option.provider === value?.provider;
+  setOpen(false);
+  setFilter("");
+  if (!active || isAutoSelection) onChange(option.provider, option.modelId);
+  else onReselect?.(option.provider, option.modelId);
+}
+
 export function ModelSelector({
   options,
   value,
@@ -224,16 +243,11 @@ export function ModelSelector({
         fontSize: 12,
         lineHeight: 1.35,
         opacity: locked ? 0.5 : 1,
-        transition: "background 0.12s, color 0.12s",
       };
 
-  const choose = (option: ModelSelectorOption) => {
-    const active = option.modelId === value?.modelId && option.provider === value?.provider;
-    setOpen(false);
-    setFilter("");
-    if (!active || isAutoSelection) onChange(option.provider, option.modelId);
-    else onReselect?.(option.provider, option.modelId);
-  };
+  const choose = (option: ModelSelectorOption) => chooseModelOption(option, {
+    value, isAutoSelection, setOpen, setFilter, onChange, onReselect,
+  });
 
   const saveDefault = (option: ModelSelectorOption) => {
     setOpen(false);
@@ -314,9 +328,12 @@ export function ModelSelector({
 
       {open && anchorRect && (() => {
         // Fixed coordinates belong to the layout viewport, which a phone
-        // keyboard does not shrink: measure from the visible part's top and
-        // hang an upward panel from `top` rather than from `bottom`.
+        // keyboard does not shrink and a pinch zoom can pan past: measure from
+        // the visible part's edges and hang an upward panel from `top` rather
+        // than from `bottom`. A phone panel spans the visible width, so a
+        // zoomed (or auto-zoomed) page keeps its filter and rows on screen.
         const viewportTop = window.visualViewport?.offsetTop ?? 0;
+        const viewportLeft = window.visualViewport?.offsetLeft ?? 0;
         const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
         const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
         // A trigger the keyboard covers (a Settings field) still gets a
@@ -330,13 +347,14 @@ export function ModelSelector({
           ? { top: aboveEnd, transform: "translateY(-100%)" }
           : { top: anchorRect.bottom + 6 };
         const horizontalPosition: CSSProperties = isMobile
-          ? { left: 8, right: 8, maxWidth: "calc(100vw - 16px)" }
+          ? { left: viewportLeft + 8, width: Math.max(0, viewportWidth - 16) }
           : { left: anchorRect.left, width: "max-content", minWidth: anchorRect.width, maxWidth: Math.max(anchorRect.width, viewportWidth - anchorRect.left - 8) };
 
         return (
           <div
             ref={panelRef}
             role="listbox"
+            className={openAbove ? "motion-open-up" : "motion-open-down"}
             aria-label={ariaLabel}
             style={{
               position: "fixed",

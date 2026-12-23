@@ -1,0 +1,42 @@
+{
+  "name": "@agegr/pi-ask-user",
+  "version": "0.2.0",
+  "description": "An ask_user tool for pi: the model asks up to four multiple-choice questions, in the terminal, RPC hosts, and Pi Web",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-web"
+  ],
+  "homepage": "https://github.com/agegr/pi-web/tree/main/examples/pi-ask-user#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agegr/pi-web.git",
+    "directory": "examples/pi-ask-user"
+  },
+  "bugs": {
+    "url": "https://github.com/agegr/pi-web/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "extension.ts",
+    "questionnaire.ts",
+    "answers.ts",
+    "dialogs.ts",
+    "render.ts",
+    "first-run.ts",
+    "web"
+  ],
+  "pi": {
+    "extensions": [
+      "./extension.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  }
+}

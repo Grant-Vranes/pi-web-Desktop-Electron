@@ -20,15 +20,24 @@ function escapeAppleScriptString(value: string): string {
 }
 
 // "name", "name 2", "name 3", ... first name not taken in `directory`.
+function entryExists(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function uniqueNameIn(directory: string, name: string): string {
-  if (!fs.existsSync(path.join(directory, name))) return name;
+  if (!entryExists(path.join(directory, name))) return name;
   const dot = name.lastIndexOf(".");
   const hasExtension = dot > 0;
   const base = hasExtension ? name.slice(0, dot) : name;
   const extension = hasExtension ? name.slice(dot) : "";
   for (let attempt = 2; attempt < 1000; attempt += 1) {
     const candidate = `${base} ${attempt}${extension}`;
-    if (!fs.existsSync(path.join(directory, candidate))) return candidate;
+    if (!entryExists(path.join(directory, candidate))) return candidate;
   }
   throw new TrashError("Could not find a free trash name for this entry");
 }

@@ -68,6 +68,7 @@ test("a linked session that is gone gets no other session in its place (#1168)",
     await t.test(label, () => {
       const urls = [];
       const context = vm.createContext({
+        noteSessionNavigation() {},
         ...draftStore,
         crypto: globalThis.crypto,
         URLSearchParams,
@@ -143,6 +144,7 @@ test("New restores the draft after session navigation and workspace auto-restore
       const session = { id: "remembered", cwd: rememberedCwd, projectKey: cwd };
       const response = Promise.withResolvers();
       const context = vm.createContext({
+        noteSessionNavigation() {},
         ...draftStore,
         crypto: globalThis.crypto,
         queueMicrotask,
@@ -165,8 +167,6 @@ test("New restores the draft after session navigation and workspace auto-restore
         fileTabsRef: { current: [] },
         activeFileTabIdRef: { current: null },
         skipWorkspaceRestoreRef: { current: false },
-        branchLeafChangeFnRef: { current: null },
-        liveFollowFrameRef: { current: null },
         bashRecoveryIdRef: { current: 0 },
         chatInputRef: { current: null },
             cancelEventStreamGrace() {},
@@ -261,6 +261,7 @@ test("New in another project adopts it up front and parks the composer's draft",
   ].join("\n");
   const fileTab = { id: "file:/p1/notes.md", filePath: "/p1/notes.md" };
   const context = vm.createContext({
+    noteSessionNavigation() {},
     ...draftStore,
     crypto: globalThis.crypto,
     URLSearchParams,
@@ -277,7 +278,6 @@ test("New in another project adopts it up front and parks the composer's draft",
     workspaceRestoreTokenRef: { current: 0 },
     suppressCwdBumpRef: { current: false },
     skipWorkspaceRestoreRef: { current: false },
-    branchLeafChangeFnRef: { current: null },
     chatInputRef: { current: null },
     requestAnimationFrame: () => {},
     isMobile: false,
@@ -347,6 +347,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
   const fileTab = { id: "file:/p1/notes.md", filePath: "/p1/notes.md" };
   const choices = { model: { provider: "custom", modelId: "fast" }, thinkingLevel: "high" };
   const context = vm.createContext({
+    noteSessionNavigation() {},
     ...draftStore,
     crypto: globalThis.crypto,
     URLSearchParams,
@@ -363,7 +364,6 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     workspaceRestoreTokenRef: { current: 0 },
     suppressCwdBumpRef: { current: false },
     skipWorkspaceRestoreRef: { current: false },
-    branchLeafChangeFnRef: { current: null },
     chatInputRef: { current: null },
     requestAnimationFrame: () => {},
     newSessionChoicesRef: { current: choices },
@@ -443,6 +443,73 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
   for (const key of ["parked-new:/p2", "parked-new:/p4", "new:p3-new:/p3"]) draftStore.clearDraft(key);
 });
 
+test("the bar of the new composer shows the bar's own move until the sidebar reports it", async () => {
+  const { contextForCwd } = await jiti.import("../lib/new-session-context.ts");
+  const callbacks = [
+    callbackBody("handleSidebarNewSessionContext", "newSessionBarFocusRef"),
+    callbackBody("handlePickNewSessionContext", "pickNewSessionContextRef"),
+    callbackBody("handleCreateNewSessionWorktree", "handleNewSessionBarFocusDone"),
+  ].join("\n");
+  const starts = [];
+  const context = vm.createContext({
+    noteSessionNavigation() {},
+    Error,
+    useCallback: (callback) => callback,
+    newSessionMoveRef: { current: null },
+    newSessionBarFocusRef: { current: null },
+    sidebarControlRef: {
+      current: {
+        startNewSessionIn: (target) => starts.push(target),
+        createWorktree: async (_project, branch) => ({ path: `/work/app-worktrees/${branch.replace("/", "-")}` }),
+      },
+    },
+    sidebarNewSessionContext: null,
+    selectedSession: null,
+    effectiveNewSessionCwd: "/work/app",
+  });
+  context.setSidebarNewSessionContext = (value) => { context.sidebarNewSessionContext = value; };
+  vm.runInContext(stripTypeScriptTypes(`${callbacks}
+    globalThis.bar = { handleSidebarNewSessionContext, handlePickNewSessionContext, handleCreateNewSessionWorktree };
+  `), context);
+  const app = { key: "app-key", root: "/work/app" };
+  const main = { path: "/work/app", branch: "main", isMain: true };
+  const report = { cwd: "/work/app", project: app, worktrees: [main], currentWorktreePath: main.path, projects: [app] };
+  context.bar.handleSidebarNewSessionContext(report);
+  const shown = () => contextForCwd(context.sidebarNewSessionContext, context.effectiveNewSessionCwd, context.newSessionMoveRef.current);
+
+  // "New worktree…": the move keeps the branch it was created with, and the
+  // first bar after it already lists that worktree as current.
+  const created = await context.bar.handleCreateNewSessionWorktree(app, "fix/login");
+  context.bar.handlePickNewSessionContext({ cwd: created.path, projectKey: app.key, projectRoot: app.root }, "worktree");
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].carryComposer, true);
+  assert.equal(context.newSessionBarFocusRef.current, "worktree");
+  context.effectiveNewSessionCwd = created.path;
+  assert.deepEqual(shown().project, app);
+  assert.deepEqual(shown().worktrees.at(-1), { path: created.path, branch: "fix/login", isMain: false });
+  assert.equal(shown().currentWorktreePath, created.path);
+
+  // Another cwd's report leaves the move; the report of its cwd ends it.
+  context.bar.handleSidebarNewSessionContext(report);
+  assert.equal(context.newSessionMoveRef.current?.cwd, created.path);
+  const caughtUp = { ...report, cwd: created.path, worktrees: [main, { path: created.path, branch: "fix/login", isMain: false }], currentWorktreePath: created.path };
+  context.bar.handleSidebarNewSessionContext(caughtUp);
+  assert.equal(context.newSessionMoveRef.current, null);
+  assert.equal(shown(), caughtUp);
+
+  // Another project: its identity until the sidebar has resolved it.
+  context.bar.handlePickNewSessionContext({ cwd: "/elsewhere/lib", projectKey: "lib-key", projectRoot: "/elsewhere/lib" }, "project");
+  assert.equal(JSON.stringify(context.newSessionMoveRef.current), JSON.stringify({ cwd: "/elsewhere/lib", project: { key: "lib-key", root: "/elsewhere/lib" }, branch: null }));
+
+  // Refused moves leave nothing behind.
+  context.newSessionMoveRef.current = null;
+  context.bar.handlePickNewSessionContext({ cwd: created.path, projectKey: app.key, projectRoot: app.root }, "project");
+  context.selectedSession = { id: "open" };
+  context.bar.handlePickNewSessionContext({ cwd: "/work/app", projectKey: app.key, projectRoot: app.root }, "worktree");
+  assert.equal(context.newSessionMoveRef.current, null);
+  assert.equal(starts.length, 2);
+});
+
 test("a new session puts the caret in the fresh composer on desktop only (#1313)", () => {
   const callbacks = [
     callbackBody("restoreWorkspaceContext", "handleCwdChange"),
@@ -453,6 +520,7 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
   const frames = [];
   const focused = [];
   const context = vm.createContext({
+    noteSessionNavigation() {},
     ...draftStore,
     crypto: globalThis.crypto,
     URLSearchParams,
@@ -469,7 +537,6 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     workspaceRestoreTokenRef: { current: 0 },
     suppressCwdBumpRef: { current: false },
     skipWorkspaceRestoreRef: { current: false },
-    branchLeafChangeFnRef: { current: null },
     chatInputRef: { current: { focus: () => focused.push("composer"), rekeyDraft: () => {} } },
     newSessionChoicesRef: { current: null },
     requestAnimationFrame: (cb) => frames.push(cb),

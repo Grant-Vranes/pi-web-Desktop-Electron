@@ -6,6 +6,7 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const {
+  MAX_KEPT_FILE_TABS,
   applyFileTabMutation,
   dropDeletedFileTabs,
   getNextActiveFileTabId,
@@ -15,8 +16,8 @@ const {
   saveFileViewerState,
   saveParkedFileViewerState,
   switchFileWorkspace,
-} = await createJiti(import.meta.url).import("./file-tab-state.ts");
-
+  updateKeptFileTabIds,
+} = await createJiti(import.meta.url, { tsconfigPaths: true }).import("./file-tab-state.ts");
 const tabA = {
   id: "file:/repo/a.ts",
   label: "a.ts",
@@ -521,4 +522,42 @@ test("tabs follow a moved file or folder and close when it is deleted", () => {
 
   assert.deepEqual(dropDeletedFileTabs(tabs, "/p/src").map((tab) => tab.id), ["file:/p/src-old/b.ts", "term:1"]);
   assert.equal(dropDeletedFileTabs(tabs, "/q"), tabs);
+});
+
+test("updateKeptFileTabIds keeps at most MAX_KEPT_FILE_TABS in MRU order and drops closed tabs", () => {
+  assert.equal(MAX_KEPT_FILE_TABS, 3);
+  const tabC = { id: "file:/repo/c.ts", label: "c.ts", filePath: "/repo/c.ts", viewerRevision: 0 };
+  const tabD = { id: "file:/repo/d.ts", label: "d.ts", filePath: "/repo/d.ts", viewerRevision: 0 };
+  const all = [tabA, tabB, tabC, tabD];
+
+  let kept = [];
+  kept = updateKeptFileTabIds(kept, [tabA], tabA.id);
+  assert.deepEqual(kept, [tabA.id]);
+
+  kept = updateKeptFileTabIds(kept, [tabA, tabB], tabB.id);
+  assert.deepEqual(kept, [tabB.id, tabA.id]);
+
+  kept = updateKeptFileTabIds(kept, [tabA, tabB, tabC], tabC.id);
+  assert.deepEqual(kept, [tabC.id, tabB.id, tabA.id]);
+
+  // Re-activating A moves it to the front without evicting C or B.
+  kept = updateKeptFileTabIds(kept, [tabA, tabB, tabC], tabA.id);
+  assert.deepEqual(kept, [tabA.id, tabC.id, tabB.id]);
+
+  // Activating a 4th tab D evicts the least-recently-used tab (B).
+  kept = updateKeptFileTabIds(kept, all, tabD.id);
+  assert.deepEqual(kept, [tabD.id, tabA.id, tabC.id]);
+
+  // Switching to a non-file tab (terminal / agent) preserves kept file tabs and returns same reference.
+  const sameRef = updateKeptFileTabIds(kept, all, "term:1");
+  assert.strictEqual(sameRef, kept);
+
+  // Closing A removes it immediately from the kept list.
+  kept = updateKeptFileTabIds(kept, [tabB, tabC, tabD], tabD.id);
+  assert.deepEqual(kept, [tabD.id, tabC.id]);
+
+  // Switching workspaces (different open tab list) drops previous workspace tabs.
+  const otherWorkspaceTab = { id: "file:/other/x.ts", label: "x.ts", filePath: "/other/x.ts", viewerRevision: 0 };
+  kept = updateKeptFileTabIds(kept, [otherWorkspaceTab], otherWorkspaceTab.id);
+  assert.deepEqual(kept, [otherWorkspaceTab.id]);
 });

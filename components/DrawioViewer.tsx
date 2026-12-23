@@ -512,7 +512,7 @@ export default function DrawioViewer({ filePath, cwd, sourceSessionId, watchEnab
           </button>
         ) : (
           <>
-            {dirty && <span style={{ color: "#fbbf24" }}>{t("i18n.unsavedChanges")}</span>}
+            {dirty && <span style={{ color: "var(--warning)" }}>{t("i18n.unsavedChanges")}</span>}
             <button type="button" style={ICON_BUTTON_STYLE} disabled={saving} onClick={exitEdit}>
               {saving ? t("i18n.saving") : t("i18n.doneEditing")}
             </button>
@@ -520,7 +520,7 @@ export default function DrawioViewer({ filePath, cwd, sourceSessionId, watchEnab
         )}
         <span
           title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
-          style={{ display: "flex", alignItems: "center", gap: 4, color: watching ? "#4ade80" : "var(--text-dim)" }}
+          style={{ display: "flex", alignItems: "center", gap: 4, color: watching ? "var(--success)" : "var(--text-dim)" }}
         >
           <span
             style={{
@@ -547,7 +547,7 @@ export default function DrawioViewer({ filePath, cwd, sourceSessionId, watchEnab
               justifyContent: "center",
               gap: 12,
               padding: 24,
-              color: "#f87171",
+              color: "var(--danger)",
               fontSize: 13,
             }}
           >
@@ -567,7 +567,7 @@ export default function DrawioViewer({ filePath, cwd, sourceSessionId, watchEnab
                 justifyContent: "center",
                 gap: 12,
                 padding: 24,
-                color: "#f87171",
+                color: "var(--danger)",
                 fontSize: 13,
               }}
             >
@@ -622,7 +622,7 @@ export default function DrawioViewer({ filePath, cwd, sourceSessionId, watchEnab
               border: "1px solid rgba(248,113,113,0.45)",
               borderRadius: 6,
               background: "var(--bg-panel)",
-              color: "#f87171",
+              color: "var(--danger)",
               fontSize: 12,
               boxShadow: "0 2px 8px rgba(0,0,0,0.16)",
             }}

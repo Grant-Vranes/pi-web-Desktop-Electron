@@ -8,11 +8,12 @@ export const SIDE_SESSION_NAME = "Side chat";
 
 const SIDE_NAME_MAX_LENGTH = 40;
 
-/** Text as a side chat's name: its first line, shortened. */
+/** Text as a side chat's name: its first line, shortened by code points so a surrogate pair is never split. */
 export function sideChatNameFromText(text: string): string | null {
   const line = text.trim().split("\n")[0].trim();
   if (!line) return null;
-  return line.length > SIDE_NAME_MAX_LENGTH ? `${line.slice(0, SIDE_NAME_MAX_LENGTH).trimEnd()}…` : line;
+  const points = Array.from(line);
+  return points.length > SIDE_NAME_MAX_LENGTH ? `${points.slice(0, SIDE_NAME_MAX_LENGTH).join("").trimEnd()}…` : line;
 }
 
 /** A side chat's name from a message it is sent. Commands name nothing. */
@@ -175,6 +176,19 @@ export function countRunningSubagents(
   runningSessionIds: ReadonlySet<string>,
 ): number {
   return subagents.filter((session) => runningSessionIds.has(session.id)).length;
+}
+
+/**
+ * Whether the Agents switcher offers Delete on a family member: a side chat
+ * always (its run stops with its wrapper), a subagent only once its run has
+ * settled. A run still starting, queued or running is part of the parent's
+ * turn, so its row shows that instead (#1893).
+ */
+export function canDeleteFamilyMember(session: Pick<SessionInfo, "id" | "relation">, runningSessionIds: ReadonlySet<string>): boolean {
+  const relation = session.relation;
+  if (relation?.kind === "side") return true;
+  if (relation?.kind !== "subagent" || runningSessionIds.has(session.id)) return false;
+  return relation.status !== "starting" && relation.status !== "queued" && relation.status !== "running";
 }
 
 /** The top bar's Agents badge: how many run while any does, else how many there are. */

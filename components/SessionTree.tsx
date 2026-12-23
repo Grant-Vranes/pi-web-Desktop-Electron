@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translate } from "@/lib/i18n/types";
 import {
   memo,
   useCallback,
@@ -114,6 +115,9 @@ export interface SessionTreeProps {
   /** Row whose menu is open: kept mounted, its ⋯ shown pressed. A group row's key works too. */
   activeMenuRowKey: string | null;
   onSelectFamily(family: SessionFamily): void;
+  /** The pointer rests on (`immediate` false) or presses a row: read its session ahead. */
+  onPrefetchFamily(family: SessionFamily, immediate: boolean): void;
+  onPrefetchCancel(): void;
   /** `all` (Alt+click): every group follows this one. */
   onToggleGroup(projectKey: string, all: boolean): void;
   /** Reveal SHOW_MORE_STEP more families; key is a projectKey or PINNED_MORE_KEY. */
@@ -136,8 +140,8 @@ export interface SessionTreeProps {
   onRenameProjectCancel(): void;
   onDeleteConfirm(family: SessionFamily, event: ReactMouseEvent): void;
   onDeleteCancel(): void;
-  /** A group's "+": a new session in that project at once. */
-  onGroupNew(project: SidebarProject): void;
+  /** A group's "+": a new session in that project at once, or the folder picker when its folder is gone (focus back to `opener` on Cancel). */
+  onGroupNew(project: SidebarProject, opener: HTMLElement): void;
   onGroupMenu(project: SidebarProject, opener: HTMLElement): void;
   /** An unpinned empty group's "Pin to keep": without sessions, only a pin keeps it listed. */
   onPinEmptyGroup(project: SidebarProject): void;
@@ -168,7 +172,8 @@ const DELETE_TITLE_MAX = 22;
  */
 export function sessionRowTitle(session: SessionInfo): string {
   const displayFirstMessage = skillExpansionToCommand(session.firstMessage) ?? session.firstMessage;
-  return session.name || displayFirstMessage.slice(0, 50) || session.id.slice(0, 12);
+  // 50 code points: a cut through an emoji would end the title with half of it.
+  return session.name || Array.from(displayFirstMessage).slice(0, 50).join("") || session.id.slice(0, 12);
 }
 
 function isImeKey(event: ReactKeyboardEvent): boolean {
@@ -564,7 +569,9 @@ const SessionRowView = memo(function SessionRowView({
   ].filter(Boolean).join(" ");
 
   if (confirming) {
-    const shortTitle = title.slice(0, DELETE_TITLE_MAX) + (title.length > DELETE_TITLE_MAX ? "…" : "");
+    // Cut by code points, so an emoji at the cut is never shown in half.
+    const titlePoints = Array.from(title);
+    const shortTitle = titlePoints.length > DELETE_TITLE_MAX ? `${titlePoints.slice(0, DELETE_TITLE_MAX).join("")}…` : title;
     return (
       <div
         className={className}
@@ -655,11 +662,12 @@ const SessionRowView = memo(function SessionRowView({
     <>
       {forkTitle ? (
         <span className="session-tree-title has-fork-suffix">
-          <span className="session-tree-title-base">{forkTitle.base}</span>
+          {/* dir on the base, not the flex row: an RTL title must not move the suffix. */}
+          <span className="session-tree-title-base" dir="auto">{forkTitle.base}</span>
           <span className="session-tree-title-suffix">{forkTitle.suffix}</span>
         </span>
       ) : (
-        <span className="session-tree-title">{title}</span>
+        <span className="session-tree-title" dir="auto">{title}</span>
       )}
       {branch && (
         <span className="session-tree-branch">
@@ -680,6 +688,11 @@ const SessionRowView = memo(function SessionRowView({
       onDragStart={(event) => startSessionDrag(event, root)}
       onClick={() => handlers.current.onSelectFamily(family)}
       onContextMenu={(event) => handlers.current.onRowContextMenu(row, event)}
+      // Read ahead for a mouse or pen only: a finger lands on a row at the
+      // start of every scroll, and its tap still reads before switching.
+      onPointerEnter={status.transient ? undefined : (event) => { if (event.pointerType !== "touch") handlers.current.onPrefetchFamily(family, false); }}
+      onPointerLeave={status.transient ? undefined : () => handlers.current.onPrefetchCancel()}
+      onPointerDown={status.transient ? undefined : (event) => { if (event.pointerType !== "touch") handlers.current.onPrefetchFamily(family, true); }}
     >
       {status.transient ? (
         // No file yet: a link would open a session no other tab can load.
@@ -793,6 +806,7 @@ function RenameInput({
     <input
       ref={inputRef}
       className="session-tree-rename"
+      dir="auto"
       value={value}
       aria-label={label}
       maxLength={maxLength}
@@ -857,7 +871,7 @@ export function DeleteConfirm({
  * label carries the count for screen readers. Also a project's badge in the
  * project menus (ProjectWorktreePicker), which counts no awaiting.
  */
-export function ActivitySummary({ running, awaiting = 0, unread, t }: { running: number; awaiting?: number; unread: number; t: (key: string) => string }) {
+export function ActivitySummary({ running, awaiting = 0, unread, t }: { running: number; awaiting?: number; unread: number; t: Translate }) {
   if (running === 0 && awaiting === 0 && unread === 0) return null;
   return (
     <span className="session-tree-summary">
@@ -993,7 +1007,7 @@ const GroupRowView = memo(function GroupRowView({
           title={t("sidebar.newSessionInProject", { name: project.name })}
           onClick={(event) => {
             event.stopPropagation();
-            handlers.current.onGroupNew(project);
+            handlers.current.onGroupNew(project, event.currentTarget);
           }}
         >
           <PlusIcon size={13} />

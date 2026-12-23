@@ -1,4 +1,6 @@
 import { randomUUID } from "crypto";
+import { execFile } from "child_process";
+import { readFile } from "fs/promises";
 import { homedir } from "os";
 import type { IPty } from "node-pty";
 import { getPowerShellConfig } from "@earendil-works/pi-coding-agent";
@@ -36,6 +38,33 @@ declare global {
 const MAX_BACKLOG = 128 * 1024;
 export const TERMINAL_RECONNECT_MS = 120_000;
 
+/**
+ * Whether the shell is running a program in the foreground: a pty's foreground process group
+ * (tpgid) is the shell's own at a prompt, and the command's while one runs. The shell's children
+ * are no measure of that: a prompt theme may keep a helper running beside an idle prompt
+ * (powerlevel10k's gitstatusd, zsh-async workers), and such a shell would never be closed. So a
+ * background or stopped job does not count either. Linux has tpgid in /proc; macOS has `ps`.
+ * Windows has neither, and there the answer is always no, so a terminal closes as before.
+ */
+async function runsForegroundProgram(shellPid: number): Promise<boolean> {
+  if (process.platform === "win32") return false;
+  // A pty's shell leads its session, so its process group has its pid.
+  const foreign = (tpgid: number) => tpgid > 0 && tpgid !== shellPid;
+  try {
+    // "pid (comm) state ppid pgrp session tty_nr tpgid …", and comm may hold spaces and brackets.
+    const stat = await readFile(`/proc/${shellPid}/stat`, "utf8");
+    return foreign(Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]));
+  } catch {
+    // Not Linux.
+  }
+  return new Promise((resolve) => {
+    execFile("ps", ["-o", "tpgid=", "-p", String(shellPid)], { timeout: 5000 }, (error, stdout) => resolve(!error && foreign(Number(stdout.trim()))));
+  });
+}
+
+/** Replaceable in tests. */
+export const terminalChecks = { runsForegroundProgram };
+
 function registry(): Map<string, TerminalRecord> {
   if (!globalThis.__piWebTerminals) {
     globalThis.__piWebTerminals = new Map();
@@ -49,18 +78,22 @@ function registry(): Map<string, TerminalRecord> {
   return globalThis.__piWebTerminals;
 }
 
-function shellEnvironment(): Record<string, string> {
+/** A new terminal's environment: the server's own, without the web login password, as a UTF-8 color terminal. */
+export function shellEnvironment(
+  processEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const [key, value] of Object.entries(processEnv)) {
     // The browser login password guards this server, not the shells it starts.
-    const comparableKey = process.platform === "win32" ? key.toUpperCase() : key;
+    const comparableKey = platform === "win32" ? key.toUpperCase() : key;
     if (value !== undefined && comparableKey !== "PI_WEB_PASSWORD") env[key] = value;
   }
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";
   // Windows shells (Git Bash / MSYS2, cmd, PowerShell) otherwise inherit the
   // system ANSI codepage (e.g. GBK on zh-CN) and mangle non-ASCII filenames.
-  if (!process.env.LANG && !process.env.LC_ALL && !process.env.LC_CTYPE) env.LANG = "C.UTF-8";
+  if (!processEnv.LANG && !processEnv.LC_ALL && !processEnv.LC_CTYPE) env.LANG = "C.UTF-8";
   return env;
 }
 
@@ -68,12 +101,16 @@ function shellEnvironment(): Record<string, string> {
  * A new terminal's shell. Windows: PowerShell as pi's `powershell` tool resolves it (PowerShell 7,
  * then Windows PowerShell; `where` keeps a Store install's WindowsApps alias), else ComSpec / cmd.
  */
-function terminalShell(): { file: string; args: string[] } {
-  if (process.platform !== "win32") return { file: process.env.SHELL || "/bin/sh", args: ["-l"] };
+export function terminalShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  powerShell: () => { shell: string } = getPowerShellConfig,
+): { file: string; args: string[] } {
+  if (platform !== "win32") return { file: env.SHELL || "/bin/sh", args: ["-l"] };
   try {
-    return { file: getPowerShellConfig().shell, args: [] };
+    return { file: powerShell().shell, args: [] };
   } catch {
-    return { file: process.env.ComSpec ?? "cmd.exe", args: [] };
+    return { file: env.ComSpec ?? "cmd.exe", args: [] };
   }
 }
 
@@ -84,8 +121,22 @@ function emit(record: TerminalRecord, event: TerminalEvent): void {
 function scheduleCleanup(id: string, record: TerminalRecord): void {
   if (record.cleanupTimer || record.listeners.size || registry().get(id) !== record) return;
   record.cleanupAt = Date.now() + TERMINAL_RECONNECT_MS;
-  record.cleanupTimer = setTimeout(() => killTerminal(id), TERMINAL_RECONNECT_MS);
+  record.cleanupTimer = setTimeout(() => void expire(id, record), TERMINAL_RECONNECT_MS);
   record.cleanupTimer.unref?.();
+}
+
+/**
+ * No stream for TERMINAL_RECONNECT_MS. A shell at its prompt is closed; one still running a
+ * program in the foreground (a dev server, a build) is kept, and looked at again after the same time.
+ */
+async function expire(id: string, record: TerminalRecord): Promise<void> {
+  record.cleanupTimer = null;
+  record.cleanupAt = null;
+  const busy = !record.exited && await terminalChecks.runsForegroundProgram(record.pty.pid);
+  // A stream may have come back, or the terminal been closed, while the check ran.
+  if (record.listeners.size || record.cleanupTimer || registry().get(id) !== record) return;
+  if (busy) scheduleCleanup(id, record);
+  else killTerminal(id);
 }
 
 function dimension(value: number, fallback: number): number {

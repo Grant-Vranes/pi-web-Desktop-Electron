@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { statSync, type Stats } from "fs";
-import { homedir } from "os";
 import { isAbsolute, resolve } from "path";
+import { runtimeHome } from "@/lib/runtime-home";
+import { isHomeRelative } from "@/lib/directory-browser";
 import { allowFileRoot } from "@/lib/file-access";
+import { errorMessage } from "@/lib/errors";
+import { cwdMissingBody } from "@/lib/missing-cwd";
 import { projectIdentityKey } from "@/lib/project-identity";
 import { resolveProject } from "@/lib/worktree";
 
 function normalizeCwd(cwd: string): string {
-  if (cwd === "~") return homedir();
-  if (cwd.startsWith("~/")) return resolve(homedir(), cwd.slice(2));
+  if (cwd === "~") return runtimeHome();
+  if (isHomeRelative(cwd)) return resolve(runtimeHome(), cwd.slice(2));
   return isAbsolute(cwd) ? cwd : resolve(cwd);
 }
 
@@ -27,8 +30,12 @@ export async function POST(req: Request) {
     let stat: Stats;
     try {
       stat = statSync(normalizedCwd);
-    } catch {
-      return NextResponse.json({ error: `Directory does not exist: ${cwd}` }, { status: 400 });
+    } catch (error) {
+      // Typed only when nothing is there: the page forgets such a folder
+      // (#1879), and must not forget one it merely could not read.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return NextResponse.json(cwdMissingBody(cwd), { status: 400 });
+      return NextResponse.json({ error: errorMessage(error) }, { status: 400 });
     }
 
     if (!stat.isDirectory()) {

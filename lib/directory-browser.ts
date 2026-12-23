@@ -1,6 +1,6 @@
 import { mkdir, readdir, realpath, stat } from "fs/promises";
-import { homedir } from "os";
 import path from "path";
+import { runtimeHome } from "./runtime-home";
 
 export interface BrowsableDirectory {
   name: string;
@@ -15,7 +15,7 @@ export function shouldShowWindowsDrivePicker(
 }
 
 export function getBrowseStartDirectory(directory?: string): string {
-  return directory || homedir();
+  return directory || runtimeHome();
 }
 
 export function getWindowsDriveCandidates(): BrowsableDirectory[] {
@@ -38,9 +38,14 @@ export async function listWindowsDrives(): Promise<BrowsableDirectory[]> {
   return candidates.filter((drive): drive is BrowsableDirectory => drive !== null);
 }
 
+/** `~/x`, and on Windows also `~\x`, names x in the home folder. */
+export function isHomeRelative(directory: string, platform: NodeJS.Platform = process.platform): boolean {
+  return directory.startsWith("~/") || (platform === "win32" && directory.startsWith("~\\"));
+}
+
 export function normalizeDirectory(directory: string): string {
-  if (directory === "~") return homedir();
-  if (directory.startsWith("~/")) return path.resolve(homedir(), directory.slice(2));
+  if (directory === "~") return runtimeHome();
+  if (isHomeRelative(directory)) return path.resolve(runtimeHome(), directory.slice(2));
   return path.resolve(directory);
 }
 

@@ -4,7 +4,7 @@ import { memo, useEffect, useRef, useState, useCallback, useMemo, type RefObject
 import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import {
-  markdownPreviewRemarkPlugins,
+  markdownRemarkPlugins,
   normalizeDisplayMath,
 } from "@/lib/markdown";
 import { hasTurnRef, isHiddenCustomMessage, splitFinalAssistantBlocks } from "@/lib/message-display";
@@ -103,6 +103,7 @@ function PreviewHeading({
     <button
       type="button"
       className={styles.heading}
+      dir="auto"
       data-level={level}
       data-preview-heading-index={headingIndex ?? undefined}
       disabled={headingIndex === null || !onClick}
@@ -149,7 +150,7 @@ function remarkPreviewOutline() {
 }
 
 const previewRemarkPlugins = [
-  ...(markdownPreviewRemarkPlugins ?? []),
+  ...(markdownRemarkPlugins ?? []),
   remarkPreviewOutline,
 ];
 const previewRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
@@ -191,6 +192,7 @@ export const AssistantOutline = memo(function AssistantOutline({
             <button
               type="button"
               className={styles.paragraph}
+              dir="auto"
               onClick={onAnswerClick}
             >
               {children}

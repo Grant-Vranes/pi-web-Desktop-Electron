@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import {
+  NO_TERMINAL_MODIFIERS,
   TERMINAL_EXTRA_KEY_ROWS,
   TERMINAL_REPEATING_KEYS,
   type TerminalExtraKey,
@@ -50,13 +51,39 @@ export function useTerminalExtraKeysVisible(): boolean {
   return useSyncExternalStore(subscribeTouchPortrait, getTouchPortrait, () => false);
 }
 
+/**
+ * CTRL and ALT are one-shot: the next extra key or typed character takes them
+ * (`consumeModifiers()`) and clears them. The ref lets input handlers registered
+ * once read the current state.
+ */
+export function useTerminalModifiers() {
+  const [modifiers, setModifiers] = useState<TerminalModifiers>(NO_TERMINAL_MODIFIERS);
+  const modifiersRef = useRef(modifiers);
+  const consumeModifiers = useCallback(() => {
+    const current = modifiersRef.current;
+    if (current.ctrl || current.alt) {
+      modifiersRef.current = NO_TERMINAL_MODIFIERS;
+      setModifiers(NO_TERMINAL_MODIFIERS);
+    }
+    return current;
+  }, []);
+  const toggleModifier = useCallback((modifier: TerminalModifier) => {
+    const next = { ...modifiersRef.current, [modifier]: !modifiersRef.current[modifier] };
+    modifiersRef.current = next;
+    setModifiers(next);
+  }, []);
+  return { modifiers, consumeModifiers, toggleModifier };
+}
+
 interface Props {
   modifiers: TerminalModifiers;
   onKey: (key: TerminalExtraKey) => void;
   onToggleModifier: (modifier: TerminalModifier) => void;
+  /** Adds a Paste key, two rows tall at the end. Called from a click: reading the clipboard needs one. */
+  onPaste?: () => void;
 }
 
-export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier }: Props) {
+export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier, onPaste }: Props) {
   const { t } = useI18n();
   const repeatTimer = useRef<number | null>(null);
 
@@ -84,7 +111,7 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier }: Props)
   };
 
   return (
-    <div className="terminal-extra-keys" role="toolbar" aria-label={t("terminal.extraKeys")}>
+    <div className={onPaste ? "terminal-extra-keys has-paste" : "terminal-extra-keys"} role="toolbar" aria-label={t("terminal.extraKeys")}>
       {TERMINAL_EXTRA_KEY_ROWS.flat().map((key) => {
         const modifier = key === "ctrl" || key === "alt";
         return (
@@ -106,6 +133,21 @@ export function TerminalExtraKeys({ modifiers, onKey, onToggleModifier }: Props)
           </button>
         );
       })}
+      {onPaste && (
+        <button
+          type="button"
+          tabIndex={-1}
+          className="terminal-extra-keys-paste"
+          aria-label={t("terminal.paste")}
+          // Keeps the focus, and with it the keyboard, in the terminal, as the other keys do.
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
+          onContextMenu={(event) => event.preventDefault()}
+          onClick={onPaste}
+        >
+          PASTE
+        </button>
+      )}
     </div>
   );
 }

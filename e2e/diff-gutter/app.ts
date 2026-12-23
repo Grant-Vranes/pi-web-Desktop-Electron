@@ -1,3 +1,4 @@
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-nocheck
 // Standalone verification of the change-indicator gutter logic used in
 // FileViewer's CodeMirror edit mode. Bundled by esbuild and driven by a

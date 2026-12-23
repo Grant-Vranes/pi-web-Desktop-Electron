@@ -134,7 +134,6 @@ npm run lint
 
 Не запускайте `next build` или `npm run build` во время обычной разработки. Эти команды записывают данные в `.next/` и могут помешать работе сервера разработки; выполняйте сборку только при подготовке релиза.
 
-<<<<<<<< HEAD:README_Original/README.ru.md
 ## Десктоп (Electron)
 
 Репозиторий включает Electron-обертку в `desktop/`, которая запускает Pi Web локально и добавляет поведение в трее/фоновом режиме, а также интеграцию с нативным контекстным меню строки сессии.
@@ -179,13 +178,10 @@ npm run desktop:dist
 >
 > `.build-tmp/` уже добавлен в `.gitignore`.
 
+
+Прежде чем браться за новую функцию, прочитайте [Contributing](./CONTRIBUTING.md): там описано, какие изменения входят в рамки проекта, и что проверить перед pull request.
+
 Руководства для участников: [Internationalization](./docs/i18n.md) и [Release process](./docs/release.md).
-========
-Прежде чем браться за новую функцию, прочитайте [Contributing](../CONTRIBUTING.md): там описано, какие изменения входят в рамки проекта, и что проверить перед pull request.
-
-Руководства для участников: [Internationalization](./i18n.md) и [Release process](./release.md).
->>>>>>>> upstream/main:docs/README.ru.md
-
 ## Структура репозитория
 
 ```text

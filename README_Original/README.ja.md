@@ -134,7 +134,6 @@ npm run lint
 
 通常の開発中は `next build` または `npm run build` を実行しないでください。`.next/` に書き込まれ、開発サーバーに影響する可能性があります。ビルドはリリース作業時にのみ実行してください。
 
-<<<<<<<< HEAD:README_Original/README.ja.md
 ## デスクトップ（Electron）
 
 このリポジトリには `desktop/` に Electron ラッパーが含まれており、Pi Web をローカルで起動し、トレイ・バックグラウンド挙動とネイティブのセッション行コンテキストメニュー連携を追加します。
@@ -179,13 +178,10 @@ npm run desktop:dist
 >
 > `.build-tmp/` は既に `.gitignore` に含まれています。
 
+
+新機能に取りかかる前に、[Contributing](./CONTRIBUTING.md) で対象範囲とプルリクエスト前のチェック項目を確認してください。
+
 コントリビューター向けガイド：[Internationalization](./docs/i18n.md) と [Release process](./docs/release.md)。
-========
-新機能に取りかかる前に、[Contributing](../CONTRIBUTING.md) で対象範囲とプルリクエスト前のチェック項目を確認してください。
-
-コントリビューター向けガイド：[Internationalization](./i18n.md) と [Release process](./release.md)。
->>>>>>>> upstream/main:docs/README.ja.md
-
 ## リポジトリ構成
 
 ```text

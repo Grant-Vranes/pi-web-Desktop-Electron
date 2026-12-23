@@ -91,7 +91,12 @@ export function updateCheckEnvironment(
   overrides?: NodeJS.ProcessEnv,
   base: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  return sanitizeProjectCommandEnvironment(overrides ? { ...base, ...overrides } : base);
+  const environment = sanitizeProjectCommandEnvironment(overrides ? { ...base, ...overrides } : base);
+  // An outer `npm run`/`npm test` exports its own config, and `npm_config_registry`
+  // would override the project's `.npmrc` registry the check is meant to read.
+  delete environment.npm_config_registry;
+  delete environment.NPM_CONFIG_REGISTRY;
+  return environment;
 }
 
 async function runCommand(

@@ -18,9 +18,9 @@ import {
 export const CODEMODE_VISIBLE_CALLS = 20;
 
 const STATUS_STYLE: Record<CodemodeCallStatus, { icon: string; color: string }> = {
-  running: { icon: "…", color: "#d97706" },
-  ok: { icon: "✓", color: "#16a34a" },
-  error: { icon: "✗", color: "#f87171" },
+  running: { icon: "…", color: "var(--warning)" },
+  ok: { icon: "✓", color: "var(--success)" },
+  error: { icon: "✗", color: "var(--danger)" },
   cancelled: { icon: "⊘", color: "var(--text-dim)" },
 };
 
@@ -53,17 +53,18 @@ function CallRow({ call }: { call: CodemodeCallView }) {
         )}
       </div>
       {call.error && (
-        <div style={{ color: "#f87171", paddingLeft: 18, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{call.error}</div>
+        <div style={{ color: "var(--danger)", paddingLeft: 18, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{call.error}</div>
       )}
     </li>
   );
 }
 
-export function CodemodeCallList({ calls, omitted, isError }: {
+export function CodemodeCallList({ calls, omitted, divider }: {
   calls: readonly CodemodeCallView[];
   /** Earlier calls a progress snapshot did not include. */
   omitted: number;
-  isError: boolean;
+  /** The card's divider: its tone follows the call's state (running, done, failed). */
+  divider: string;
 }) {
   const { t } = useI18n();
   const [showAll, setShowAll] = useState(false);
@@ -75,7 +76,7 @@ export function CodemodeCallList({ calls, omitted, isError }: {
   return (
     <div
       style={{
-        borderTop: isError ? "1px solid rgba(248,113,113,0.25)" : "1px solid rgba(34,197,94,0.2)",
+        borderTop: divider,
         background: "var(--bg-subtle)",
         padding: "6px 10px",
         fontFamily: "var(--font-mono)",

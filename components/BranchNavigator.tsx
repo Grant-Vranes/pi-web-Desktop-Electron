@@ -99,7 +99,9 @@ function getLabel(entry: SessionEntry): string {
         .map((b) => b.text)
         .join(" ");
     }
-    if (text.length > 40) text = text.slice(0, 40) + "…";
+    // Cut by code points: a cut through an emoji would show half of it.
+    const points = Array.from(text);
+    if (points.length > 40) text = points.slice(0, 40).join("") + "…";
     if (text) return text;
     if (msg.role === "assistant") return "[assistant]";
   }
@@ -349,7 +351,6 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
             color: open ? "var(--text)" : "var(--text-muted)",
             fontSize: 11,
             whiteSpace: "nowrap",
-            transition: "color 0.1s, background 0.1s",
           }}
           onMouseEnter={(e) => { e.currentTarget.style.color = "var(--text)"; }}
           onMouseLeave={(e) => { e.currentTarget.style.color = open ? "var(--text)" : "var(--text-muted)"; }}
@@ -427,7 +428,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
 
       {/* Tree panel - overlay */}
       {open && (
-        <div style={{
+        <div className="motion-open-down" style={{
           position: "absolute",
           top: "100%",
           left: 0,

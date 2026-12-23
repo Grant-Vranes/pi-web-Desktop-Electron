@@ -26,8 +26,7 @@ import {
   inspectUploadTargets,
   parseUploadConflictStrategy,
   prepareUploadDestination,
-  replaceUploadFile,
-  validateUploadFileNames,
+  replaceFileContents,
   validateUploadPaths,
 } from "@/lib/file-upload";
 import { parseFormDataWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
@@ -45,8 +44,11 @@ import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 import { contentDisposition } from "@/lib/content-disposition";
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
+import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
-import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
+import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory, resolveManagedEntry } from "@/lib/file-manage";
+import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
+import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
 
 const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch"] as const;
 type FileRequestType = typeof FILE_REQUEST_TYPES[number];
@@ -67,32 +69,6 @@ const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 // Multipart boundaries and headers are not file bytes, but must be bounded too.
 // A folder adds a part per file for its path, so thousands of files need room.
 const MAX_UPLOAD_REQUEST_BYTES = MAX_UPLOAD_TOTAL_BYTES + 16 * 1024 * 1024;
-
-// The source view highlights every language here but text, pdf and word with
-// the Prism grammar of that name (refractor/all); a name it lacks renders
-// plain. "html" and "markdown" also turn on FileViewer's Preview, so templates
-// that are not pages take "markup". `.m` stays plain: Objective-C and MATLAB
-// both use it.
-const EXT_TO_LANGUAGE: Record<string, string> = {
-  ts: "typescript", tsx: "tsx", mts: "typescript", cts: "typescript",
-  js: "javascript", jsx: "jsx", mjs: "javascript", cjs: "javascript",
-  py: "python", rb: "ruby", php: "php", lua: "lua", pl: "perl", r: "r",
-  go: "go", rs: "rust", java: "java", kt: "kotlin", kts: "kotlin", swift: "swift",
-  scala: "scala", groovy: "groovy", gradle: "groovy", dart: "dart", zig: "zig",
-  c: "c", cpp: "cpp", h: "c", hpp: "cpp", cs: "csharp", mm: "objectivec",
-  ex: "elixir", exs: "elixir", hs: "haskell", ml: "ocaml", clj: "clojure", nix: "nix",
-  html: "html", htm: "html", vue: "markup", svelte: "markup", astro: "markup",
-  css: "css", scss: "scss", less: "less",
-  json: "json", jsonl: "json", yaml: "yaml", yml: "yaml",
-  toml: "toml", ini: "ini", cfg: "ini", properties: "properties",
-  xml: "xml", md: "markdown", mdx: "markdown", tex: "latex",
-  sh: "bash", bash: "bash", zsh: "bash", fish: "bash",
-  ps1: "powershell", psm1: "powershell", bat: "batch", cmd: "batch",
-  sql: "sql", graphql: "graphql", gql: "graphql", proto: "protobuf",
-  dockerfile: "dockerfile", tf: "hcl", hcl: "hcl", diff: "diff", patch: "diff",
-  env: "bash", gitignore: "bash", txt: "text",
-  pdf: "pdf", docx: "word",
-};
 
 function getLanguage(filePath: string): string {
   const base = path.basename(filePath).toLowerCase();
@@ -153,11 +129,18 @@ const MANAGE_TYPES = new Set(["mkdir", "move", "delete"]);
 // mkdir: the path is the parent folder, body { name }. move: the path is the
 // entry, body { destination, name } (a rename keeps its folder). delete: the
 // path is the entry. The explorer refreshes itself afterwards.
-async function manageEntry(request: NextRequest, segments: string[], type: string): Promise<NextResponse> {
+async function manageEntry(
+  request: NextRequest,
+  segments: string[],
+  type: string,
+  parsedBody?: { name?: unknown; destination?: unknown } | null,
+): Promise<NextResponse> {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
-  const body = await request.json().catch(() => null) as { name?: unknown; destination?: unknown } | null;
+  const body = parsedBody !== undefined
+    ? parsedBody
+    : await request.json().catch(() => null) as { name?: unknown; destination?: unknown } | null;
   const target = filePathFromApiSegments(segments);
   const roots = await getAllowedFileRoots();
   try {
@@ -174,6 +157,32 @@ async function manageEntry(request: NextRequest, segments: string[], type: strin
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof FileManageError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
+  }
+}
+
+// The file viewer's save (ADR 0009): the body { text, base } carries the new
+// text and the hash of the bytes the editor started from.
+async function writeEditedTextFromBody(
+  segments: string[],
+  body: { text?: unknown; base?: unknown },
+  rawLength: number,
+): Promise<NextResponse> {
+  if (rawLength > MAX_TEXT_EDIT_REQUEST_BYTES) {
+    return NextResponse.json({ error: "File too large to edit here" }, { status: 413 });
+  }
+  try {
+    const result = await writeEditedTextFile(
+      filePathFromApiSegments(segments),
+      body.text,
+      body.base,
+      await getAllowedFileRoots(),
+    );
+    return NextResponse.json(result);
+  } catch (error) {
+    if (error instanceof FileManageError || error instanceof TextEditError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
@@ -250,26 +259,55 @@ export async function POST(
   try {
     const { path: segments } = await params;
     const type = request.nextUrl.searchParams.get("type") ?? "upload";
-    if (type === "allow-link") return allowLinkedDirectory(request, segments);
+    if (type === "allow-link") return await allowLinkedDirectory(request, segments);
+    if (type === "mkdir") return await manageEntry(request, segments, type);
+    if (type === "delete") {
+      if (!hasJsonContentType(request)) {
+        return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+      }
+      const target = filePathFromApiSegments(segments);
+      const roots = await getAllowedFileRoots();
+      // Keep the explorer's .git and project-root guards, then move to the trash.
+      resolveManagedEntry(target, roots);
+      return NextResponse.json(mutateFile({ type: "delete", sourcePath: target }, roots));
+    }
+    if (type === "move") {
+      if (!hasJsonContentType(request)) {
+        return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+      }
+      const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+      if (body && typeof body === "object" && !Array.isArray(body) && "destinationDirectory" in body) {
+        const mutation = parseMutation("move", filePathFromApiSegments(segments), body);
+        return NextResponse.json(mutateFile(mutation, await getAllowedFileRoots()));
+      }
+      return await manageEntry(request, segments, type, body as { name?: unknown; destination?: unknown } | null);
+    }
+    if (type === "write") {
+      if (!hasJsonContentType(request)) {
+        return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+      }
+      const raw = await request.text();
+      if (raw.length > MAX_WRITE_BODY_CHARS) {
+        return NextResponse.json({ error: "File content must be 2MB or less" }, { status: 413 });
+      }
+      let body: unknown = null;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        body = null;
+      }
+      if (body && typeof body === "object" && !Array.isArray(body) && ("text" in body || "base" in body)) {
+        return await writeEditedTextFromBody(segments, body as { text?: unknown; base?: unknown }, raw.length);
+      }
+      const mutation = parseMutation("write", filePathFromApiSegments(segments), body);
+      return NextResponse.json(mutateFile(mutation, await getAllowedFileRoots()));
+    }
     if (!FILE_POST_REQUEST_TYPE_SET.has(type)) {
       return NextResponse.json({ error: "Invalid file request type" }, { status: 400 });
     }
     const mutationType = parseFileMutationType(type);
     if (mutationType) {
-      let body: unknown = null;
-      if (mutationType === "write") {
-        const raw = await request.text();
-        if (raw.length > MAX_WRITE_BODY_CHARS) {
-          return NextResponse.json({ error: "File content must be 2MB or less" }, { status: 413 });
-        }
-        try {
-          body = JSON.parse(raw);
-        } catch {
-          body = null;
-        }
-      } else {
-        body = await request.json().catch(() => null);
-      }
+      const body = await request.json().catch(() => null);
       const mutation = parseMutation(mutationType, filePathFromApiSegments(segments), body);
       const allowedRoots = await getAllowedFileRoots();
       const result = mutateFile(mutation, allowedRoots);
@@ -342,6 +380,18 @@ export async function POST(
     const uploaded: string[] = [];
     const skipped: string[] = [];
     const errors: Array<{ name: string; error: string }> = [];
+    // Files this upload wrote, by device and inode: on a case-insensitive disk
+    // `a.txt` and `A.txt` are one file, and the second never replaces the first.
+    const written = new Set<string>();
+    // A name gone since the check has no key: it is written again, as before.
+    const fileKey = (target: string): string | undefined => {
+      try {
+        const stat = fs.lstatSync(target);
+        return `${stat.dev}:${stat.ino}`;
+      } catch {
+        return undefined;
+      }
+    };
 
     for (const [index, file] of files.entries()) {
       const uploadPath = uploadPaths[index];
@@ -368,10 +418,16 @@ export async function POST(
         // stream and request this process serves until the disk catches up.
         // `wx` refuses whatever appeared there since, a link included.
         if (conflictSet.has(uploadPath)) {
-          await replaceUploadFile(destination, bytes);
+          const key = fileKey(destination);
+          if (key && written.has(key)) {
+            throw Object.assign(new Error("Already exists"), { code: "EEXIST" });
+          }
+          await replaceFileContents(destination, bytes);
         } else {
           await fs.promises.writeFile(destination, bytes, { flag: "wx" });
         }
+        const key = fileKey(destination);
+        if (key) written.add(key);
         uploaded.push(uploadPath);
       } catch (error) {
         // Something took the name since the check, or another file of this
@@ -387,6 +443,12 @@ export async function POST(
     );
   } catch (error) {
     if (error instanceof FileMutationError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof FileManageError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof TextEditError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
@@ -568,6 +630,15 @@ ${bodyHtml}
 </html>`;
 }
 
+function isEditableFile(filePath: string, allowedRoots: Set<string>): boolean {
+  try {
+    resolveEditableFile(filePath, allowedRoots);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ path: string[] }> }
@@ -651,6 +722,11 @@ export async function GET(
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
       const language = getLanguage(filePath);
+      // Editing goes through the explorer's write checks: a file only a
+      // session referenced, a link, or one inside .git is shown but not edited.
+      if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
+        chunk.edit = { editable: false, reason: "access" };
+      }
       // `mtimeMs` serves the chunked re-reads (lib/chunked-file-read.ts, the
       // editor's conflict check); `mtime` is the viewer's version token.
       return NextResponse.json({

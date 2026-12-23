@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -30,6 +31,20 @@ const {
   trackAddedModels,
   updateHeaderRow,
 } = await jiti.import("./models-config-helpers.ts");
+
+test("the models.json draft is measured against the file as loaded and as saved", async () => {
+  const source = await readFile(new URL("./ModelsConfig.tsx", import.meta.url), "utf8");
+  assert.match(source, /setConfig\(normalized\);\s*setSavedConfig\(normalized\);/);
+  assert.match(source, /setSavedOk\(true\);\s*setSavedConfig\(draft\);/);
+  assert.match(source, /return !sameModelsConfigDraft\(config, savedConfig\);/);
+  assert.match(source, /onDirtyChange\?\.\(dirty\)/);
+});
+
+test("Save refuses sampling params pi would refuse before writing models.json (#2007)", async () => {
+  const source = await readFile(new URL("./ModelsConfig.tsx", import.meta.url), "utf8");
+  assert.match(source, /checkSamplingParams\(draft\);\s*const res = await fetch\("\/api\/models-config"/);
+  assert.match(source, /e instanceof SamplingParamsError/);
+});
 
 test("disabling the developer role writes an explicit false override", () => {
   assert.deepEqual(

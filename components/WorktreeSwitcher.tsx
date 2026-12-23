@@ -508,7 +508,7 @@ export function WorktreeSwitcher({ worktreeState, currentWorktreePath, homeDir, 
         {error && (
           <div style={{
             padding: "5px 10px 8px",
-            color: "#dc2626",
+            color: "var(--danger)",
             fontSize: 11,
             lineHeight: 1.35,
             overflowWrap: "anywhere",

@@ -1,4 +1,4 @@
-import type { AgentEventLike } from "./agent-event-wire";
+import type { AgentWireEvent } from "./agent-events";
 import type { DebugEventConnectionSnapshot, DebugStreamCloseReason } from "./debug-types";
 
 export interface AgentEventSourceLike {
@@ -45,7 +45,7 @@ type FailReason = NonNullable<DebugEventConnectionSnapshot["lastError"]>["reason
 
 export interface AgentEventConnectionOptions {
   createSource(sessionId: string): AgentEventSourceLike;
-  onEvent(event: AgentEventLike): void;
+  onEvent(event: AgentWireEvent): void;
   shouldMaintain(sessionId: string): boolean;
   readinessTimeoutMs: number;
   reconnectDelayMs: number;
@@ -55,6 +55,11 @@ export interface AgentEventConnectionOptions {
    */
   staleAfterMs?: number;
   onUnexpectedError?(error: unknown): void;
+  /**
+   * A stream that was live dropped and is connected again (after its `connected` event): events
+   * sent meanwhile are gone, so the page reads what it missed. Not called after a deliberate close.
+   */
+  onResumed?(sessionId: string): void;
 }
 
 const EVENT_SOURCE_OPEN = 1;
@@ -65,6 +70,8 @@ export class AgentEventConnection {
   private retry: { sessionId: string; timer: ReturnType<typeof setTimeout>; dueAt: number } | null = null;
   private retryGeneration = 0;
   private endedSessionId: string | null = null;
+  /** The session whose live stream dropped; its next `connected` resumes it (`onResumed`). */
+  private lostSessionId: string | null = null;
   // Bookkeeping for snapshot() only: nothing here decides what the connection does.
   private opens = 0;
   private retries = 0;
@@ -82,6 +89,7 @@ export class AgentEventConnection {
     if (this.current || this.retry || openError) this.lastClose = { reason: reason ?? null, at: Date.now() };
     this.stopRetrying();
     if (this.current) this.discard(this.current, new AgentEventConnectionError("closed"));
+    this.lostSessionId = null;
   }
 
   /** What the connection holds now, as a plain copy. Reads fields only: it opens, closes and arms nothing. */
@@ -152,6 +160,7 @@ export class AgentEventConnection {
       this.lastClose = { reason: "replaced", at: Date.now() };
       this.discard(this.current, new AgentEventConnectionError("closed"));
     }
+    if (this.lostSessionId !== sessionId) this.lostSessionId = null;
 
     let source: AgentEventSourceLike;
     try {
@@ -206,9 +215,10 @@ export class AgentEventConnection {
     source.onmessage = (message) => {
       if (this.current !== connection) return;
       connection.lastSeenAt = Date.now();
-      let event: AgentEventLike;
+      let event: AgentWireEvent;
       try {
-        event = JSON.parse(message.data) as AgentEventLike;
+        // The server writes nothing but `AgentWireEvent`s (agent-event-stream.ts's `encode`).
+        event = JSON.parse(message.data) as AgentWireEvent;
       } catch {
         return;
       }
@@ -245,6 +255,10 @@ export class AgentEventConnection {
       }
       connection.events += 1;
       this.options.onEvent(event);
+      if (event.type === "connected" && this.lostSessionId === sessionId && this.current === connection) {
+        this.lostSessionId = null;
+        this.options.onResumed?.(sessionId);
+      }
     };
     source.onerror = () => {
       this.fail(connection, new AgentEventConnectionError("closed"), "error");
@@ -262,6 +276,7 @@ export class AgentEventConnection {
   }
 
   private discard(connection: Connection, error: AgentEventConnectionError): void {
+    if (connection.attempt.ready && this.current === connection) this.lostSessionId = connection.sessionId;
     if (connection.watchdog !== null) clearInterval(connection.watchdog);
     connection.watchdog = null;
     connection.attempt.fail(error);

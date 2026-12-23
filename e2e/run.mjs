@@ -10,9 +10,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { checkFilePanel, checkLargeHtmlStorage, filePanelFixture, largeStorageFixture } from "./file-panel.mjs";
-import { checkExtensionDialogSizing, checkExtensionDialogs, extensionSource } from "./extension-dialog.mjs";
+import { cardModuleSource, checkExtensionDialogSizing, checkExtensionDialogs, extensionSource } from "./extension-dialog.mjs";
 import { checkChatAppearance } from "./chat-appearance.mjs";
-import { checkComposerFocus } from "./composer-focus.mjs";
+import { checkChatBidi } from "./chat-bidi.mjs";
+import { checkComposerFastTyping, checkComposerFocus } from "./composer-focus.mjs";
 import { checkCodeBackground } from "./code-background.mjs";
 import { checkStreamingMetrics } from "./streaming-metrics.mjs";
 import { checkModelDiscovery } from "./model-discovery.mjs";
@@ -24,6 +25,8 @@ import { checkSessionNavigation } from "./session-navigation.mjs";
 import { checkProjectNavigation, createProjectNavigationFixtures } from "./project-navigation.mjs";
 import { checkDirectoryPicker, createDirectoryPickerFixtures } from "./directory-picker.mjs";
 import { checkMissingCwdFork, createMissingCwdForkFixtures } from "./missing-cwd-fork.mjs";
+import { checkMissingCwdNewSession, createMissingCwdNewSessionFixtures } from "./missing-cwd-new-session.mjs";
+import { checkThemes } from "./themes.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const mode = process.env.E2E_SERVER_MODE || "dev";
@@ -79,6 +82,8 @@ try {
   // Seed before startup so the first catalogue scan sees every fixture.
   mkdirSync(join(agentDir, "extensions"));
   writeFileSync(join(agentDir, "extensions", "e2e-dialog.js"), extensionSource);
+  mkdirSync(join(agentDir, "extensions", "e2e-web"));
+  writeFileSync(join(agentDir, "extensions", "e2e-web", "card.js"), cardModuleSource);
   const longEntries = Array.from({ length: 5000 }, (_, i) =>
     message(`e${i}`, i ? `e${i - 1}` : null, i % 2 ? "assistant" : "user", text(i)));
   longEntries.splice(1, 0, message("alternate", "e0", "user", "E2E alternate history branch"));
@@ -158,6 +163,7 @@ try {
   const projectNavigation = createProjectNavigationFixtures({ agentDir, sessionDir, timestamp });
   const directoryPicker = createDirectoryPickerFixtures(agentDir);
   const missingCwdFork = createMissingCwdForkFixtures({ agentDir, sessionDir, timestamp });
+  const missingCwdNewSession = createMissingCwdNewSessionFixtures({ agentDir, sessionDir, timestamp });
 
   const probe = createServer();
   probe.listen(0, "127.0.0.1");
@@ -204,7 +210,7 @@ try {
     const response = await fetch(`${base}/api/sessions`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
     if (response?.ok) {
       const { sessions } = await response.json();
-      assert.deepEqual(sessions.map((session) => session.id).sort(), [LONG, BRANCH, RICH, COMPACTED, APPEND, CODE_BACKGROUND, projectNavigation.id, missingCwdFork.id].sort());
+      assert.deepEqual(sessions.map((session) => session.id).sort(), [LONG, BRANCH, RICH, COMPACTED, APPEND, CODE_BACKGROUND, projectNavigation.id, missingCwdFork.id, missingCwdFork.worktreeId, missingCwdFork.repoChatId, ...missingCwdNewSession.ids].sort());
       break;
     }
     assert.ok(Date.now() < deadline, "Server readiness timed out; see server.log");
@@ -303,17 +309,142 @@ try {
       assert.deepEqual(await readMinimapTurn("minimap-turns-first-page.png"), { number: "2500", earlier: "Earlier turns not loaded: 2475. Click to load" });
     }
 
+    // The row at the viewport top before a page lands must keep its place:
+    // the page is inserted above it, and the restore has to run in the same
+    // frame as the insert. A passive effect painted the new page at the top
+    // first and then moved this row down by the page's height.
+    const startAnchorRowSampling = () => page.evaluate(() => {
+      const read = () => {
+        const container = document.querySelector(".transcript-rows")?.closest(".scrollbar-subtle");
+        if (!container) return null;
+        const anchor = window.__anchorRowId
+          ? container.querySelector(`.transcript-rows > [data-entry-id="${CSS.escape(window.__anchorRowId)}"]`)
+          : null;
+        return {
+          time: performance.now(),
+          offset: anchor ? Math.round(anchor.getBoundingClientRect().top - container.getBoundingClientRect().top) : null,
+          scrollTop: Math.round(container.scrollTop),
+        };
+      };
+      window.__anchorRowId = null;
+      window.__anchorRowSamples = [];
+      window.__anchorRowSampling = true;
+      const tick = () => {
+        if (!window.__anchorRowSampling) return;
+        const sample = read();
+        if (sample) window.__anchorRowSamples.push(sample);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    const stopAnchorRowSampling = () => page.evaluate(() => {
+      window.__anchorRowSampling = false;
+      return window.__anchorRowSamples;
+    });
+
     // Exercise the real IntersectionObserver and prepend path, twice.
     for (let turn = 0; turn < 2; turn++) {
-      const responsePromise = page.waitForResponse((response) =>
-        new URL(response.url()).pathname === `/api/sessions/${LONG}/context`);
-      await sentinel.evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }));
+      const responsesBefore = olderResponses.length;
+      await startAnchorRowSampling();
+      const responsePromise = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before");
+      });
+      // Read in the same synchronous step as the scroll: a response that lands
+      // before the next evaluate would otherwise have moved the top row already.
+      const before = await sentinel.evaluate((element) => {
+        element.scrollIntoView({ block: "start", behavior: "instant" });
+        const container = document.querySelector(".transcript-rows").closest(".scrollbar-subtle");
+        const top = container.getBoundingClientRect().top;
+        const row = Array.from(container.querySelectorAll(".transcript-rows > [data-entry-id]"))
+          .find((candidate) => candidate.getBoundingClientRect().bottom > top + 1);
+        window.__anchorRowId = row?.dataset.entryId ?? null;
+        return {
+          time: performance.now(),
+          entryId: row?.dataset.entryId ?? null,
+          offset: row ? Math.round(row.getBoundingClientRect().top - top) : null,
+        };
+      });
+      assert.ok(before.entryId, "A transcript row must sit at the top when the sentinel shows");
       const response = await responsePromise;
       const older = (await response.json()).context;
       const firstMessage = older.messages.find((message) => message.role === "user")?.content;
       assert.equal(typeof firstMessage, "string", "Older page must contain user messages");
       await page.getByText(firstMessage, { exact: true }).waitFor({ state: "attached" });
+      await page.waitForTimeout(300);
+      const samples = (await stopAnchorRowSampling())
+        .filter((sample) => sample.time > before.time && sample.offset !== null);
+      assert.ok(samples.length > 0, "The transcript must paint a frame with the anchored row after the sentinel shows");
+      const moved = samples.find((sample) => Math.abs(sample.offset - before.offset) > 2);
+      assert.equal(moved, undefined,
+        `A page landing at the top moved ${before.entryId} from ${before.offset}px to ${moved?.offset}px (scrollTop ${moved?.scrollTop})`);
+      assert.equal(olderResponses.length, responsesBefore + 1,
+        "A page landing at the top must not fetch the next one without a scroll");
       await page.getByText(text(4999), { exact: true }).evaluate((element) => element.scrollIntoView({ block: "end", behavior: "instant" }));
+    }
+
+    // The other half of the fix: hold the page's response, keep scrolling while
+    // it is in flight, and the landing must keep the row the reader is on. The
+    // sampled check above never scrolls during the request, so it passes
+    // without re-capturing the distance.
+    {
+      let releaseHistory;
+      const historyGate = new Promise((resolve) => { releaseHistory = resolve; });
+      const contextRoute = `**/api/sessions/${LONG}/context?*`;
+      await page.route(contextRoute, async (route) => {
+        if (new URL(route.request().url()).searchParams.has("before")) await historyGate;
+        await route.continue().catch(() => {});
+      });
+      try {
+        const responsesBefore = olderResponses.length;
+        const pendingHistory = page.waitForRequest((request) => {
+          const url = new URL(request.url());
+          return url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before");
+        });
+        await sentinel.evaluate((element) => element.scrollIntoView({ block: "start", behavior: "instant" }));
+        await pendingHistory;
+        // Resolve on the scroll event itself: the re-capture runs in the same
+        // dispatch, ahead of this listener, while the gate still holds the page.
+        const anchor = await page.evaluate(() => new Promise((resolve) => {
+          const container = document.querySelector(".transcript-rows").closest(".scrollbar-subtle");
+          const read = () => {
+            const top = container.getBoundingClientRect().top;
+            const row = Array.from(container.querySelectorAll(".transcript-rows > [data-entry-id]"))
+              .find((candidate) => candidate.getBoundingClientRect().bottom > top + 1);
+            return {
+              entryId: row?.dataset.entryId ?? null,
+              offset: row ? Math.round(row.getBoundingClientRect().top - top) : null,
+            };
+          };
+          container.addEventListener("scroll", () => resolve(read()), { once: true });
+          container.scrollTop += 600;
+        }));
+        assert.ok(anchor.entryId, "A row must sit at the viewport top while the page is in flight");
+        const responsePromise = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname === `/api/sessions/${LONG}/context` && url.searchParams.has("before");
+        });
+        releaseHistory();
+        const response = await responsePromise;
+        const older = (await response.json()).context;
+        const firstMessage = older.messages.find((message) => message.role === "user")?.content;
+        assert.equal(typeof firstMessage, "string", "The delayed page must contain user messages");
+        await page.getByText(firstMessage, { exact: true }).waitFor({ state: "attached" });
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+        const landedOffset = await page.evaluate((entryId) => {
+          const container = document.querySelector(".transcript-rows").closest(".scrollbar-subtle");
+          const top = container.getBoundingClientRect().top;
+          const row = container.querySelector(`.transcript-rows > [data-entry-id="${CSS.escape(entryId)}"]`);
+          return row ? Math.round(row.getBoundingClientRect().top - top) : null;
+        }, anchor.entryId);
+        assert.ok(Math.abs(landedOffset - anchor.offset) <= 2,
+          `A page landing must keep ${anchor.entryId} at ${anchor.offset}px after the reader scrolled during the request, not move it to ${landedOffset}px`);
+        assert.equal(olderResponses.length, responsesBefore + 1,
+          "The delayed page must not fetch the next one without a scroll");
+      } finally {
+        releaseHistory();
+        await page.unroute(contextRoute);
+      }
     }
     assert.deepEqual(await latestUser.evaluate((element) => ({
       connected: element.isConnected,
@@ -513,6 +644,7 @@ try {
     await checkExtensionDialogs(page, artifacts, viewport.width);
     await checkExtensionDialogSizing(page, viewport.width);
     await checkComposerFocus(page, { base, sessionId: RICH });
+    await checkComposerFastTyping(page, { base, sessionId: RICH });
     if (viewport.width > 600) {
       await page.goto(`${base}/?session=${RICH}`, { waitUntil: "domcontentloaded" });
       await page.locator(".markdown-code-block pre").waitFor();
@@ -542,6 +674,7 @@ try {
     await page.goto(`${base}/?session=${CODE_BACKGROUND}`, { waitUntil: "domcontentloaded" });
     await page.locator(".markdown-code-block pre").waitFor();
     await checkCodeBackground(page);
+    await checkChatBidi(page);
     await checkStreamingMetrics(page);
     await checkModelSelector(page, { base, project, artifacts });
     assert.deepEqual(errors, [], `Browser errors at width ${viewport.width}`);
@@ -565,6 +698,8 @@ try {
   await checkProjectNavigation({ browser, base, artifacts, fixture: projectNavigation, otherSessionId: BRANCH, api, post });
   await checkDirectoryPicker({ browser, base, fixture: directoryPicker });
   await checkMissingCwdFork({ browser, base, artifacts, fixture: missingCwdFork, api, deleteSession });
+  await checkMissingCwdNewSession({ browser, base, artifacts, fixture: missingCwdNewSession, api });
+  await checkThemes({ browser, base, artifacts });
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

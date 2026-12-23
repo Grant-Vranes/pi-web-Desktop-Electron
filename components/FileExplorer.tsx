@@ -64,12 +64,14 @@ interface Props {
   fileSearchOpen?: boolean;
   onFileSearchOpenChange?: (open: boolean) => void;
   onFileMutation?: (mutation: FileTabMutation) => void;
+  onEntryMoved?: (from: string, to: string) => void;
+  onEntryDeleted?: (path: string) => void;
   /** Also list what Git ignores, dimmed (the explorer bar's switch). */
   showHidden?: boolean;
 }
 
 export interface FileExplorerHandle {
-  openUploadPicker: () => void;
+  openUploadPicker: (kind?: "files" | "folder") => void;
 }
 
 type UploadPhase = "idle" | "checking" | "uploading";
@@ -222,14 +224,14 @@ async function fetchGitStatus(cwd: string, signal: AbortSignal): Promise<GitStat
   return res.json() as Promise<GitStatusResponse>;
 }
 
-const GIT_STATUS_KEYS: Record<GitFileStatusKind, string> = {
+const GIT_STATUS_KEYS = {
   modified: "files.modified",
   added: "files.added",
   deleted: "files.deleted",
   renamed: "files.renamed",
   untracked: "files.untracked",
   conflict: "files.conflict",
-};
+} as const;
 
 const GIT_STATUS_COLORS: Record<GitFileStatusKind, string> = {
   modified: "#d6a84b",
@@ -272,7 +274,10 @@ function uploadEntries(
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     for (const entry of entries) {
-      formData.append("files", entry.file, entry.relativePath);
+      formData.append("files", entry.file, entry.file.name);
+    }
+    for (const entry of entries) {
+      formData.append("paths", entry.relativePath);
     }
 
     const xhr = new XMLHttpRequest();
@@ -426,13 +431,13 @@ function MenuItemButton({ icon, label, danger = false, disabled = false, onClick
         padding: "6px 8px",
         border: 0,
         background: "none",
-        color: danger ? "#f87171" : "var(--text)",
+        color: danger ? "var(--danger)" : "var(--text)",
         textAlign: "left",
         cursor: disabled ? "default" : "pointer",
         fontSize: 12,
       }}
     >
-      <span aria-hidden="true" style={{ flexShrink: 0, display: "flex", alignItems: "center", color: danger ? "#f87171" : "var(--text-muted)" }}>{icon}</span>
+      <span aria-hidden="true" style={{ flexShrink: 0, display: "flex", alignItems: "center", color: danger ? "var(--danger)" : "var(--text-muted)" }}>{icon}</span>
       <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
     </button>
   );
@@ -895,7 +900,7 @@ export function TreeNode({
         >
           <span style={{ wordBreak: "break-all" }}>{t("files.outsideLink", { target: pendingLinkTarget })}</span>
           {node.outsideLinkEncloses && (
-            <span style={{ color: "#f59e0b" }}>{t("files.outsideLinkEncloses")}</span>
+            <span style={{ color: "var(--warning)" }}>{t("files.outsideLinkEncloses")}</span>
           )}
           <button
             type="button"
@@ -919,7 +924,7 @@ export function TreeNode({
             {t("files.allowOutsideLink")}
           </button>
           {allowLinkError && (
-            <span role="alert" style={{ color: "#f87171", wordBreak: "break-word" }}>{allowLinkError}</span>
+            <span role="alert" style={{ color: "var(--danger)", wordBreak: "break-word" }}>{allowLinkError}</span>
           )}
         </div>
       )}
@@ -956,7 +961,7 @@ export function TreeNode({
             </div>
           )}
           {loadError && (
-            <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: 11, color: "#f87171", wordBreak: "break-word" }}>
+            <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: 11, color: "var(--danger)", wordBreak: "break-word" }}>
               {loadError}
             </div>
           )}
@@ -1278,6 +1283,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   fileSearchOpen = false,
   onFileSearchOpenChange,
   onFileMutation,
+  onEntryMoved,
+  onEntryDeleted,
   showHidden = false,
 }, ref) {
   const { t } = useI18n();
@@ -1306,6 +1313,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const prevCwdRef = useRef<string | null>(null);
   const expandedPathsRef = useRef(expandedPaths);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const uploadFolderInputRef = useRef<HTMLInputElement>(null);
   const [isDropTarget, setIsDropTarget] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ target: FileNode; x: number; y: number; isRoot: boolean } | null>(null);
   const [pendingMutation, setPendingMutation] = useState<ExplorerMutation | null>(null);
@@ -1474,8 +1482,14 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setMutationBusy(true); setMutationError(null);
     try {
       const result = await requestFileMutation(target.fullPath, type, body);
-      if (type === "delete") onFileMutation?.({ kind: "delete", sourcePath: target.fullPath });
-      if ((type === "rename" || type === "move") && result.destinationPath) onFileMutation?.({ kind: type === "rename" ? "rename" : "move", sourcePath: target.fullPath, destinationPath: result.destinationPath });
+      if (type === "delete") {
+        onFileMutation?.({ kind: "delete", sourcePath: target.fullPath });
+        onEntryDeleted?.(target.fullPath);
+      }
+      if ((type === "rename" || type === "move") && result.destinationPath) {
+        onFileMutation?.({ kind: type === "rename" ? "rename" : "move", sourcePath: target.fullPath, destinationPath: result.destinationPath });
+        onEntryMoved?.(target.fullPath, result.destinationPath);
+      }
       if (requestId === mutationRequestRef.current) {
         finishMutation();
         if (type === "delete") revealAndSelect(getFileDirectory(target.fullPath));
@@ -1494,7 +1508,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     finally {
       if (requestId === mutationRequestRef.current) setMutationBusy(false);
     }
-  }, [finishMutation, onFileMutation, revealAndSelect, t]);
+  }, [finishMutation, onEntryDeleted, onEntryMoved, onFileMutation, revealAndSelect, t]);
 
   const performPaste = useCallback(async (mode: "copy" | "cut", sourcePath: string, destinationDirectory: string, conflict: "error" | "overwrite" | "keep-both") => {
     const type = mode === "copy" ? "copy" : "move";
@@ -1514,6 +1528,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       if (mode === "cut") setClipboard(null);
       if (mode === "cut" && result.destinationPath) {
         onFileMutation?.({ kind: "move", sourcePath, destinationPath: result.destinationPath });
+        onEntryMoved?.(sourcePath, result.destinationPath);
       }
     }
     catch (cause) {
@@ -1528,7 +1543,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     finally {
       if (requestId === mutationRequestRef.current) setMutationBusy(false);
     }
-  }, [onFileMutation, revealAndSelect, t]);
+  }, [onEntryMoved, onFileMutation, revealAndSelect, t]);
 
   const handleExplorerKeyDown = useCallback((event: React.KeyboardEvent) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -1659,7 +1674,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ fileNames: entries.map((entry) => entry.relativePath) }),
+          body: JSON.stringify({ paths: entries.map((entry) => entry.relativePath) }),
         },
       );
       const data = await res.json().catch(() => ({})) as UploadResponse;
@@ -1684,15 +1699,23 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, [cwd, performUploadEntries, uploadBusy, t]);
 
   const handleUploadInput = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
-    const entries: DroppedUploadEntry[] = files.map((file) => ({ file, relativePath: file.name }));
+    const input = event.currentTarget;
+    const files = Array.from(input.files ?? []);
+    const isFolder = input === uploadFolderInputRef.current;
+    input.value = "";
+    const entries: DroppedUploadEntry[] = isFolder
+      ? files
+          .map((file) => ({ file, relativePath: file.webkitRelativePath || file.name }))
+          .filter((entry) => !entry.relativePath.split("/").slice(1).some((segment) => segment.startsWith(".")))
+      : files.map((file) => ({ file, relativePath: file.name }));
     void prepareUploadEntries(entries);
   }, [prepareUploadEntries]);
 
   useImperativeHandle(ref, () => ({
-    openUploadPicker() {
-      if (!uploadBusy) uploadInputRef.current?.click();
+    openUploadPicker(kind: "files" | "folder" = "files") {
+      if (uploadBusy) return;
+      if (kind === "folder") uploadFolderInputRef.current?.click();
+      else uploadInputRef.current?.click();
     },
   }), [uploadBusy]);
 
@@ -1908,16 +1931,17 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         </div>
       )}
       <input ref={uploadInputRef} type="file" multiple hidden onChange={handleUploadInput} />
+      <input ref={uploadFolderInputRef} type="file" hidden onChange={handleUploadInput} {...({ webkitdirectory: "" } as React.InputHTMLAttributes<HTMLInputElement>)} />
       {showUploadFeedback && (
         <div style={{ padding: "6px 8px", borderBottom: "1px solid var(--border)", position: "sticky", top: 0, zIndex: 5, background: "var(--bg-panel)" }}>
         {error && (
-          <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "2px 0", fontSize: 11, lineHeight: 1.35, color: "#f87171" }}>
+          <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "2px 0", fontSize: 11, lineHeight: 1.35, color: "var(--danger)" }}>
             <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{error}</span>
             <DismissButton onClick={() => setError(null)} title={t("files.dismissError")} />
           </div>
         )}
         {mutationError && !pendingMutation && (
-          <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "2px 0", fontSize: 11, lineHeight: 1.35, color: "#f87171" }}>
+          <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "2px 0", fontSize: 11, lineHeight: 1.35, color: "var(--danger)" }}>
             <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{mutationError}</span>
             <DismissButton onClick={() => setMutationError(null)} title={t("files.dismissOperationError")} />
           </div>
@@ -1952,7 +1976,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               {t("files.conflictSummary", { count: pendingConflict.conflicts.length, countSuffix: pendingConflict.conflicts.length === 1 ? "" : "s", files: pendingConflict.conflicts.join(", ") })}
             </div>
             {pendingConflict.nonReplaceable.length > 0 && (
-              <div style={{ marginTop: 3, fontSize: 10, color: "#f59e0b", lineHeight: 1.35, overflowWrap: "anywhere" }}>
+              <div style={{ marginTop: 3, fontSize: 10, color: "var(--warning)", lineHeight: 1.35, overflowWrap: "anywhere" }}>
                 {t("files.cannotReplace", { files: pendingConflict.nonReplaceable.join(", ") })}
               </div>
             )}
@@ -1971,7 +1995,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         )}
 
         {uploadError && (
-          <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 11, lineHeight: 1.35, color: "#f87171" }}>
+          <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, fontSize: 11, lineHeight: 1.35, color: "var(--danger)" }}>
             <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{uploadError}</span>
             <DismissButton onClick={() => setUploadError(null)} title={t("files.dismissError")} />
           </div>
@@ -1982,7 +2006,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
             <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 22, fontSize: 11 }}>
               <div style={{ minWidth: 0, flex: 1, display: "flex", alignItems: "center", gap: 8 }}>
                 {uploadSummary.uploaded.length > 0 && (
-                  <span title={t("files.uploadedCount", { count: uploadSummary.uploaded.length })} aria-label={t("files.uploadedCount", { count: uploadSummary.uploaded.length })} style={{ display: "flex", alignItems: "center", gap: 3, color: "#22c55e" }}>
+                  <span title={t("files.uploadedCount", { count: uploadSummary.uploaded.length })} aria-label={t("files.uploadedCount", { count: uploadSummary.uploaded.length })} style={{ display: "flex", alignItems: "center", gap: 3, color: "var(--success)" }}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="m5 12 4 4L19 6" />
                     </svg>
@@ -1999,7 +2023,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
                   </span>
                 )}
                 {uploadSummary.errors.length > 0 && (
-                  <span title={t("files.failedCount", { count: uploadSummary.errors.length })} aria-label={t("files.failedCount", { count: uploadSummary.errors.length })} style={{ display: "flex", alignItems: "center", gap: 3, color: "#f87171" }}>
+                  <span title={t("files.failedCount", { count: uploadSummary.errors.length })} aria-label={t("files.failedCount", { count: uploadSummary.errors.length })} style={{ display: "flex", alignItems: "center", gap: 3, color: "var(--danger)" }}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M12 3 2.5 20h19L12 3Z" />
                       <path d="M12 9v4" />
@@ -2024,7 +2048,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               <DismissButton onClick={() => setUploadSummary(null)} title={t("files.dismissUploadResults")} />
             </div>
             {uploadSummary.errors.map((item) => (
-              <div key={item.name} title={item.error} style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 3, minWidth: 0, fontSize: 10, color: "#f87171" }}>
+              <div key={item.name} title={item.error} style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 3, minWidth: 0, fontSize: 10, color: "var(--danger)" }}>
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true">
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 8v5" />
@@ -2078,7 +2102,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         {hasSearchQuery && (
           <div style={{ paddingTop: 3 }}>
             {searchLoading && <div role="status" style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.searchingFiles")}</div>}
-            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "#f87171" }}>{t("i18n.networkError")}</div>}
+            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "var(--danger)" }}>{t("i18n.networkError")}</div>}
             {!searchLoading && !searchError && searchPaths.length === 0 && <div style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.noMatchingFiles")}</div>}
             {!searchLoading && !searchError && searchPaths.length > 0 && (
               <div>
@@ -2192,7 +2216,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           {loading ? (
             <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--text-dim)" }}>{t("files.loading")}</div>
           ) : error ? (
-            <div style={{ padding: "8px 12px", fontSize: 11, color: "#f87171" }}>{error}</div>
+            <div style={{ padding: "8px 12px", fontSize: 11, color: "var(--danger)" }}>{error}</div>
           ) : (
             roots.map((node) => (
               <TreeNode
@@ -2267,7 +2291,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
             <label htmlFor="file-mutation-name" style={{ display: "block", marginBottom: 8, color: "var(--text)", fontSize: 13 }}>{t("files.fileName")}</label>
             <input id="file-mutation-name" autoFocus value={mutationName} onChange={(event) => setMutationName(event.target.value)} style={{ width: "100%", boxSizing: "border-box", padding: "7px 8px", border: "1px solid var(--border)", borderRadius: 4, background: "var(--bg-panel)", color: "var(--text)" }} />
             {pendingMutation && mutationError && (
-              <div role="alert" style={{ marginTop: 8, color: "#f87171", fontSize: 11 }}>{mutationError}</div>
+              <div role="alert" style={{ marginTop: 8, color: "var(--danger)", fontSize: 11 }}>{mutationError}</div>
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}><button type="button" onClick={() => setPendingMutation(null)} disabled={mutationBusy}>{t("i18n.cancel")}</button><button type="submit" disabled={mutationBusy || !mutationName.trim()}>{pendingMutation.type === "rename" ? t("files.rename") : t("files.create")}</button></div>
           </form>

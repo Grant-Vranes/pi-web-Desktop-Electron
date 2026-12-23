@@ -34,6 +34,7 @@ import { calendarDaysAgo, formatSessionTimestamp, formatDayLabel } from "@/lib/i
 import { countFaviconUnread, syncFaviconBadge } from "@/lib/favicon-badge";
 import { noteRunningPoll } from "@/lib/page-debug";
 import { useI18n } from "@/hooks/useI18n";
+import type { Translate } from "@/lib/i18n/types";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { DirectoryPicker } from "./DirectoryPicker";
@@ -54,10 +55,10 @@ interface FileManagerAvailability {
 }
 
 // Server error codes with a translation; any other code is shown verbatim.
-const FILE_MANAGER_ERROR_KEYS: Record<string, string> = {
+const FILE_MANAGER_ERROR_KEYS = {
   remote: "sidebar.openInExplorerRemoteOnly",
   "unsupported-platform": "sidebar.openInExplorerUnsupported",
-};
+} as const;
 
 export function getSessionListIndices(count: number, scrollTop: number, viewportHeight: number, focusedIndex = -1): number[] {
   const overscan = 8;
@@ -191,6 +192,8 @@ interface Props {
   ) => void;
   onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff" }) => void;
   onFileMutation?: (mutation: FileTabMutation) => void;
+  onFileEntryMoved?: (from: string, to: string) => void;
+  onFileEntryDeleted?: (path: string) => void;
   onOpenTerminal?: (cwd: string) => void;
   explorerRefreshKey?: number;
   onExplorerRefresh?: () => void;
@@ -222,6 +225,8 @@ interface Props {
 export interface SessionSidebarControl {
   /** Start a fresh session in the target cwd, adopting its project identity. */
   startNewSessionIn(target: NewSessionTarget): void;
+  /** The header "+" (Ctrl+Alt+N too): false when the sidebar has no folder to start in. */
+  startNewSession(): boolean;
   /** Open the directory picker on behalf of the shell; the pick goes to the callback. */
   openFolderForNewSession(onPicked: (target: NewSessionTarget) => void, returnFocusTo: HTMLElement | null): void;
   /** Pick the default working directory on behalf of the shell. */
@@ -423,7 +428,7 @@ function SessionTitleTooltip({
   title: string;
   messageCount: number;
   timestamp: string;
-  t: (key: string, params?: Record<string, string | number>) => string;
+  t: Translate;
 }) {
   // `open` is true while the row is hovered; we add a short delay before the
   // card actually appears so a quick mouse pass doesn't flicker it on, and
@@ -891,7 +896,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   );
   const fileManagerUnavailable = fileManager?.supported === false;
   const fileManagerErrorMessage = fileManagerError
-    ? t(FILE_MANAGER_ERROR_KEYS[fileManagerError] ?? fileManagerError)
+    ? t(FILE_MANAGER_ERROR_KEYS[fileManagerError as keyof typeof FILE_MANAGER_ERROR_KEYS] ?? "sidebar.openInExplorerUnsupported")
     : null;
 
   // Persist unread markers so they survive a browser refresh before the user
@@ -1436,6 +1441,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   useImperativeHandle(controlRef, () => ({
     startNewSessionIn: (target) => startNewSessionInRef.current(target),
+    startNewSession: () => {
+      if (!selectedCwd) return false;
+      startNewSessionInRef.current({ cwd: selectedCwd });
+      return true;
+    },
     openFolderForNewSession: (onPicked, returnFocusTo) => {
       folderPickRef.current = onPicked;
       folderReturnFocusRef.current = returnFocusTo;
@@ -1457,7 +1467,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     },
     createWorktree,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleDefaultCwd is stable and read through the imperative handle
-  }), [createWorktree, refreshWorktrees, allSessions, handleSelectSessionFromRail]);
+  }), [createWorktree, refreshWorktrees, allSessions, handleSelectSessionFromRail, selectedCwd]);
 
   // Open the OS native file browser at the explorer's current root. Disabled
   // briefly while a request is in flight so the button never looks dead
@@ -2140,10 +2150,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             onClick={() => loadSessions(false, true)}
             title={t("sidebar.refresh")}
             skipHover={sessionRefreshDone}
-            color={sessionRefreshDone ? "#4ade80" : "var(--text-dim)"}
+            color={sessionRefreshDone ? "var(--success)" : "var(--text-dim)"}
             background={sessionRefreshDone ? "rgba(74,222,128,0.15)" : "none"}
           >
-            {sessionRefreshDone ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg> : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>}
+            {sessionRefreshDone ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg> : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>}
           </ToolbarIconButton>
           <ToolbarIconButton
             onClick={() => setSessionSearchOpen((open) => !open)}
@@ -2174,7 +2184,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           </div>
         )}
         {error && (
-          <div style={{ padding: "12px 14px", color: "#f87171", fontSize: 12 }}>
+          <div style={{ padding: "12px 14px", color: "var(--danger)", fontSize: 12 }}>
             {error}
           </div>
         )}
@@ -2358,12 +2368,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
               }}
               title={t("sidebar.refreshExplorer")}
               skipHover={explorerRefreshDone}
-              color={explorerRefreshDone ? "#4ade80" : "var(--text-dim)"}
+              color={explorerRefreshDone ? "var(--success)" : "var(--text-dim)"}
               background={explorerRefreshDone ? "rgba(74,222,128,0.18)" : "none"}
               marginRight={6}
             >
               {explorerRefreshDone ? (
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
               ) : (
@@ -2375,7 +2385,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             </ToolbarIconButton>
           </div>
           {fileManagerErrorMessage && (
-            <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "0 10px 6px", fontSize: 10, lineHeight: 1.35, color: "#f87171" }}>
+            <div role="alert" style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "0 10px 6px", fontSize: 10, lineHeight: 1.35, color: "var(--danger)" }}>
               <span style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>{fileManagerErrorMessage}</span>
               <DismissButton onClick={() => setFileManagerError(null)} title={t("files.dismissError")} />
             </div>
@@ -2471,7 +2481,7 @@ function ConversationsTabs({
   onChange: (tab: "active" | "archived") => void;
   activeCount: number;
   archivedCount: number;
-  t: (key: string, params?: Record<string, string | number>) => string;
+  t: Translate;
 }) {
   return (
     <div style={{
@@ -3281,7 +3291,7 @@ function SessionDayGroupSection({
   onArchivedChange?: () => void;
   onSessionDeleted?: (id: string) => void;
   onToggleCollapse: () => void;
-  t: (key: string, params?: Record<string, string | number>) => string;
+  t: Translate;
 }) {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [headerHovered, setHeaderHovered] = useState(false);
@@ -3473,7 +3483,7 @@ function UnreadSessionIndicator() {
  */
 function showProjectActivity(
   activity: { running: number; unread: number } | undefined,
-  t: (key: string) => string,
+  t: Translate,
 ): ReactNode {
   if (!activity || (activity.running === 0 && activity.unread === 0)) return null;
   return (
@@ -3935,7 +3945,7 @@ function SessionItem({
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.background = "rgba(239,68,68,0.08)";
-                  e.currentTarget.style.color = "#ef4444";
+                  e.currentTarget.style.color = "var(--danger)";
                   e.currentTarget.style.borderColor = "rgba(239,68,68,0.35)";
                 }}
                 onMouseLeave={(e) => {

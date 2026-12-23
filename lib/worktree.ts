@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
-import { access } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { access, lstat } from "fs/promises";
+import { basename, dirname, join, normalize, resolve, sep } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots";
 import { projectGitEnvironment } from "./git-environment";
@@ -159,6 +159,14 @@ function checkInferredRepo(repoRoot: string): Promise<string | null> {
   return task;
 }
 
+// A repository's worktree folder is its own path plus this; `removedWorktreeRepo()` strips it back.
+const DEFAULT_WORKTREE_BASE_SUFFIX = `${sep}${WORKTREES_DIR_NAME}`;
+
+/** `PI_WEB_WORKTREE_BASE_SUFFIX`; blank falls back to the default. */
+function worktreeBaseSuffix(): string {
+  return process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim() || DEFAULT_WORKTREE_BASE_SUFFIX;
+}
+
 async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | null> {
   const repoRoot = removedWorktreeRepo(cwd);
   const projectRoot = repoRoot && await checkInferredRepo(repoRoot);
@@ -166,9 +174,12 @@ async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | nul
 }
 
 function removedWorktreeRepo(cwd: string): string | null {
+  // Spelled as `resolveWorktreeBaseDir()` resolves it: the platform's separators
+  // (`/wt` is `\wt` on Windows) and no trailing one.
+  const suffix = normalize(worktreeBaseSuffix()).replace(/[\\/]+$/, "");
   const parent = dirname(cwd);
-  if (basename(parent) !== WORKTREES_DIR_NAME) return null;
-  return dirname(parent);
+  if (!suffix || !parent.endsWith(suffix)) return null;
+  return parent.slice(0, -suffix.length) || null;
 }
 
 /**
@@ -177,12 +188,13 @@ function removedWorktreeRepo(cwd: string): string | null {
  * under the main repo instead of letting them dangle as a phantom project.
  * The dir name is the sanitized branch name — close enough for display.
  *
- * Inference is by that naming convention and a repo-shaped parent (`.git`, or
- * a bare clone), never by `git worktree list`: `git worktree remove` deletes
- * the directory *and* its admin entry, so nothing survives to ask. It names
- * one folder and nothing else — the parent of the cwd. `/api/models`, which
- * answers *for* such a cwd, takes the repo as just another cwd and re-checks
- * it against the allowed roots itself. `resolveProject()` asks the same
+ * Inference is by that naming convention and a repository parent (`.git`, or a
+ * bare clone), never by `git worktree list`: `git worktree remove` deletes the
+ * directory *and* its admin entry, so nothing survives to ask. It names one
+ * folder and nothing else — the parent of the cwd with the worktree base suffix
+ * stripped (`.worktrees` by default, or `PI_WEB_WORKTREE_BASE_SUFFIX`).
+ * `/api/models`, which answers *for* such a cwd, takes the repo as just another
+ * cwd and re-checks it against the allowed roots itself. `resolveProject()` asks the same
  * question without blocking (`inferRemovedWorktreeAsync()`).
  */
 export function inferRemovedWorktree(cwd: string): ProjectInfo | null {
@@ -282,11 +294,26 @@ async function resolveProjectUncached(cwd: string): Promise<ProjectInfo> {
       isWorktree: isWorktreeTopLevel,
       isTopLevel,
     };
+    // With worktrees kept inside the repository (`.worktrees/<branch>`), a
+    // folder left behind after `git worktree remove` sits inside the main
+    // checkout, so git answers the main repository as its toplevel. It is
+    // still the removed worktree, not a subdirectory of the project.
+    if (!isWorktreeTopLevel && !isTopLevel) {
+      const ownRepository = await lstat(join(cwd, ".git")).then((s) => s.isDirectory(), () => false);
+      const inferred = ownRepository ? null : inferRemovedWorktree(cwd);
+      if (inferred && samePath(inferred.projectRoot, toplevel)) info = inferred;
+    }
   } catch (error) {
     // A transient failure propagates so resolveProject keeps it out of the
     // cache; whatever git itself answered is this folder's identity for now.
+    // A checkout still standing after an interrupted `git worktree remove`
+    // (its `.git` file deleted, or pointing at the admin dir git already
+    // removed) is the same worktree as one whose folder is gone, and groups
+    // back the same way. A `.git` directory is a repository of its own, never
+    // a linked worktree, however git refused it (dubious ownership, damage).
     if (isTransientGitError(error)) throw error;
-    info = projectFallback(cwd);
+    const ownRepository = await lstat(join(cwd, ".git")).then((s) => s.isDirectory(), () => false);
+    info = (ownRepository ? null : await inferRemovedWorktreeAsync(cwd)) ?? projectFallback(cwd);
   }
 
   return info;
@@ -369,6 +396,33 @@ export function findCurrentWorktreePath(worktrees: readonly WorktreeInfo[], cwd:
   return findWorktreeByPath(worktrees, realPathOrSelf(cwd))?.path ?? null;
 }
 
+/**
+ * Whether `cwd` is a repository root (main checkout, bare clone, or `.bare`
+ * project root) or a linked worktree's top-level directory, rather than a
+ * subdirectory inside a repository. Returns `null` when `cwd` is outside a
+ * Git repository (or Git refuses it).
+ */
+export async function isWorktreeRoot(cwd: string): Promise<boolean | null> {
+  let repoRoot: string;
+  try {
+    repoRoot = await getRepoRoot(cwd);
+  } catch {
+    return null;
+  }
+  const realCwd = await realPathOrSelfAsync(cwd);
+  if (samePath(repoRoot, realCwd)) return true;
+  try {
+    return findCurrentWorktreePath(await listWorktrees(cwd), realCwd) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The base folder for a repository's linked checkouts. */
+export function resolveWorktreeBaseDir(repoRoot: string): string {
+  return resolve(`${resolve(repoRoot)}${worktreeBaseSuffix()}`);
+}
+
 function sanitizeBranchForDir(branch: string): string {
   return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
 }
@@ -425,13 +479,14 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
   // Missing entries too: a deleted folder's entry still holds the branch.
   const holder = (await listRegisteredWorktrees(repoRoot)).find((worktree) => worktree.branch === trimmed);
   if (holder) throw new WorktreeBranchInUseError(trimmed, holder.path, holder.missing);
-  const baseDir = join(resolve(repoRoot), WORKTREES_DIR_NAME);
+  const baseDir = resolveWorktreeBaseDir(repoRoot);
   const worktreePath = join(baseDir, dirName);
   if (existsSync(worktreePath)) {
     throw new Error(`Directory already exists: ${worktreePath}`);
   }
   mkdirSync(baseDir, { recursive: true });
-  ensureGitignored(repoRoot, `${WORKTREES_DIR_NAME}/`);
+  const baseRelative = baseDir.startsWith(`${resolve(repoRoot)}${sep}`) ? baseDir.slice(resolve(repoRoot).length + 1) : null;
+  if (baseRelative) ensureGitignored(repoRoot, `${baseRelative.replace(/\\/g, "/")}/`);
 
   // Reuse the branch if it already exists, otherwise create it (from the
   // already-fetched remote tip when available, else local HEAD). We do not
