@@ -29,7 +29,11 @@ Coverage:
   has the expected IDs, no gaps or duplicates, and the messages appear once in
   the chat. A small session checks pagination through the root.
 - Branch context follows the selected leaf and excludes the other branch.
-- Markdown, code blocks, and real tool-call/tool-result blocks render.
+- Markdown, code blocks, and real tool-call/tool-result blocks render. A
+  ```js fence gains Prism tokens once its language loads (dev and `next
+  start` alike): a plain box there means Prism registered its languages into
+  a refractor instance the highlighter does not render with, which no error
+  shows (production builds once split refractor/core across chunks that way).
 - Chat width and font size persist, existing drafts resize, and short settings
   panels keep every language option reachable on desktop and mobile.
 - Interface/chat and monospace font lists and weights apply live, survive
