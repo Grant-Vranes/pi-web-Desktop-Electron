@@ -1988,6 +1988,8 @@ export const koLocale: LocalePlugin = {
     "models.oauthPasteRedirect": "Complete sign-in in the browser, then copy the redirect URL from the address bar and paste it below.",
     "i18n.forkFromHere": "Fork new session from here",
     "i18n.forkFromHereTitle": "Fork a new session from here — keeps the existing conversation and history, starts a new session",
+    "i18n.sideChatFromHere": "Side chat",
+    "i18n.sideChatFromHereTitle": "Start a side chat — keeps the existing conversation and history, opens beside this session",
     "files.addAllUploadedFiles": "Mention all uploaded files",
     "files.addUploadedFile": "Mention uploaded file",
     "files.cancel": "Cancel",

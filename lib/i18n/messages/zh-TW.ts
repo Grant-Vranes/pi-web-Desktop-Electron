@@ -1987,6 +1987,8 @@ export const zhTWLocale: LocalePlugin = {
     "models.oauthPasteRedirect": "在瀏覽器中完成登入，然後從網址列複製跳轉後的網址，貼到下方。",
     "i18n.forkFromHere": "從此切入新工作階段",
     "i18n.forkFromHereTitle": "從此切入新工作階段，保留現有對話與歷史，開啟新工作階段",
+    "i18n.sideChatFromHere": "切入側聊",
+    "i18n.sideChatFromHereTitle": "切入側聊，保留現有對話與歷史，在旁邊開啟側聊",
     "settings.proxy.howItWorks": "Credentials are stored privately in ~/.pi/agent/proxy.json. The proxy is applied when Pi Web starts, so changing it here takes effect after a restart. Use \"Test connection\" to check it immediately without restarting.",
     "files.addAllUploadedFiles": "Mention all uploaded files",
     "files.addUploadedFile": "Mention uploaded file",

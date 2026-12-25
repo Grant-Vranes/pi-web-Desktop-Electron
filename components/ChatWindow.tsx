@@ -474,6 +474,13 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     void handleFork(entryId, { value: getUserMessageText(message), images: getUserMessageDraftImages(message) });
   }, [handleFork]);
 
+  // The message footer's Side chat button: the copy holds the whole conversation,
+  // so it takes no message; a refusal is a notice, as the composer's is.
+  const sideChatFromMessage = useCallback(async () => {
+    const refusal = await startSideChat(null);
+    if (refusal) addNotice({ type: "error", message: refusal });
+  }, [addNotice, startSideChat]);
+
   const [worktreeState, setWorktreeState] = useState<WorktreeState | null>(null);
   const [homeDir, setHomeDir] = useState<string>("");
   const activeCwd = session?.cwd ?? newSessionCwd ?? null;
@@ -1500,6 +1507,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     entryId={entryIds[idx]}
                     searchBlock={entryIds[idx] === pendingSearchScroll?.entryId ? searchBlock : undefined}
                     onFork={bashRunning || isNew ? undefined : forkFromMessage}
+                    onSideChat={onSideSession && !isHiddenRelation(session?.relation) && !bashRunning && !isNew ? sideChatFromMessage : undefined}
                     forkEntryId={liveEntryId}
                     forking={forkingEntryId === (entryIds[idx] ?? liveEntryId)}
                     onEditContent={sessionBusy ? undefined : handleEditContent}
