@@ -18,6 +18,9 @@ const URL = `http://${HOST}:${PORT}`;
 const CONTEXT_MENU_CHANNEL = "pi-web:show-session-row-contextmenu";
 const CONFIRM_DELETE_CHANNEL = "pi-web:confirm-delete-session";
 const OPEN_TERMINAL_CHANNEL = "pi-web:open-terminal";
+const FIND_IN_PAGE_CHANNEL = "pi-web:find-in-page";
+const FIND_IN_PAGE_CLOSE_CHANNEL = "pi-web:find-in-page-close";
+const FIND_IN_PAGE_RESULT_CHANNEL = "pi-web:find-result";
 const RUNNING_STATUS_POLL_MS = 2500;
 const RUNNING_TRAY_FRAME_MS = 600;
 const RUNNING_DOCK_ICON_FRAMES = ["dock-running-dim.png", "dock-running-bright.png"];
@@ -457,6 +460,25 @@ function setupIpcHandlers() {
     return result.response === 1;
   });
 
+  // The desktop find bar (desktop/find-bar.cjs in the preload) drives
+  // webContents.findInPage() over these one-way channels; the found-in-page
+  // listener bridges match counts back. An empty query stops the search so
+  // clearing the input clears the highlight.
+  ipcMain.on(FIND_IN_PAGE_CHANNEL, (event, payload) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    const { query, forward = true, findNext = true } = payload || {};
+    if (typeof query !== "string" || query === "") {
+      mainWindow.webContents.stopFindInPage("clearSelection");
+      return;
+    }
+    mainWindow.webContents.findInPage(query, { forward, findNext });
+  });
+
+  ipcMain.on(FIND_IN_PAGE_CLOSE_CHANNEL, (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    mainWindow.webContents.stopFindInPage("clearSelection");
+  });
+
   // Open a native terminal window at the given cwd (and switch to branch).
   // The Electron main process runs in the full graphical session, so GUI
   // terminal emulators launched here actually appear — unlike the embedded
@@ -535,6 +557,10 @@ async function createWindow() {
     },
   });
 
+  // Match counts for the desktop find bar; the preload bar renders them.
+  mainWindow.webContents.on("found-in-page", (_event, result) => {
+    mainWindow.webContents.send(FIND_IN_PAGE_RESULT_CHANNEL, result);
+  });
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
     console.error(`[pi-web desktop] renderer gone: ${JSON.stringify(details)}`);
     // A crashed renderer (OOM, GPU loss) leaves a white window with no way

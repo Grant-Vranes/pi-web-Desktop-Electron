@@ -38,6 +38,18 @@ test("updates the system-tray icon and tooltip when agent activity changes", () 
   assert.match(source, /function createTrayIcon\(\)[\s\S]*?icon\.setTemplateImage\(true\)/);
 });
 
+test("routes the desktop find bar's IPC to webContents.findInPage", () => {
+  assert.match(source, /const FIND_IN_PAGE_CHANNEL = "pi-web:find-in-page"/);
+  assert.match(source, /const FIND_IN_PAGE_CLOSE_CHANNEL = "pi-web:find-in-page-close"/);
+  assert.match(source, /const FIND_IN_PAGE_RESULT_CHANNEL = "pi-web:find-result"/);
+  // Only the main window's own contents may drive the search.
+  assert.match(source, /event\.sender !== mainWindow\.webContents\) return;/);
+  // An empty query stops the search, so clearing the input clears the highlight.
+  assert.match(source, /mainWindow\.webContents\.stopFindInPage\("clearSelection"\);/);
+  assert.match(source, /mainWindow\.webContents\.findInPage\(query, \{ forward, findNext \}\);/);
+  assert.match(source, /mainWindow\.webContents\.on\("found-in-page", \(_event, result\) => \{\s*mainWindow\.webContents\.send\(FIND_IN_PAGE_RESULT_CHANNEL, result\);\s*\}\);/);
+});
+
 function greenBounds(png) {
   let offset = 8; let width = 0; let height = 0; let compressed = Buffer.alloc(0);
   while (offset < png.length) {

@@ -58,3 +58,9 @@ window.addEventListener(CONTEXT_MENU_EVENT, (event) => {
     window.alert(message);
   })();
 }, true);
+
+// The desktop find bar: Ctrl+F opens an in-page bar driving
+// webContents.findInPage() (see find-bar.cjs).
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { setupFindBar } = require("./find-bar.cjs");
+setupFindBar({ ipcRenderer });
