@@ -1,14 +1,15 @@
 import { randomBytes, randomUUID } from "crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "fs";
 import { dirname } from "path";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
 import { scanSessionFileInfo } from "./session-list-scanner";
 import { readSubagentRun } from "./subagents";
-import { SIDE_SESSION_NAME } from "./session-family";
+import { SIDE_BOUNDARY_MESSAGE_TYPE, SIDE_SESSION_NAME } from "./session-family";
 import { writeUnflushedSession } from "./session-file-write";
 import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
-import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation, sideExecutableToolNames } from "./side-session";
+import { createSideBoundaryEntry, createSideMetadataEntry, hasSideMetadata, readSideRelation, SIDE_META_TYPE, sideExecutableToolNames } from "./side-session";
+import { writeSessionFileAtomicSync } from "./atomic-file";
 
 /**
  * The sidebar's Fork: pi's `/clone` (a copy of the current branch, positioned
@@ -17,7 +18,7 @@ import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation, sid
  * named: the source's title plus a short random suffix (session-fork-name.ts).
  */
 
-export type SessionForkRefusal = "not_found" | "unsaved" | "empty" | "subagent" | "side" | "cwd-invalid" | "cwd-exists";
+export type SessionForkRefusal = "not_found" | "unsaved" | "empty" | "subagent" | "not-side" | "cwd-invalid" | "cwd-exists";
 
 export class SessionForkError extends Error {
   constructor(readonly code: SessionForkRefusal, message: string) {
@@ -72,14 +73,19 @@ export function forkSessionBranch(
     sourceTitle?.trim() || manager.getSessionId().slice(0, 12),
     randomBytes(2).toString("hex"),
     typeof manager.getHeader()?.parentSession === "string",
-  )));
+  )), "strip");
 }
 
 /**
  * The same copy as a side chat (ADR 0007, `lib/side-session.ts`): the metadata
  * entry goes directly after the header, where the list's bounded head read
  * finds it, with the first copied entry chained under it, and the hidden
- * boundary message goes last, as the new leaf. A parent reads its tool pin from
+ * boundary message goes last, as the new leaf. The source may itself be a side
+ * chat (side chats nest): its copy starts with the inherited relation entry, so
+ * the new one is written before it and re-chains it underneath — the file's
+ * first side entry stays the chat's own, naming the side chat it was forked
+ * from, and the inherited boundary stays mid-history where the source's chat
+ * started. A parent reads its tool pin from
  * the whole file, and the copy holds one branch, so the pin is written again
  * before the boundary: one set on another branch still binds the side chat. The
  * copy is brand new and has no wrapper yet, so this is the only rewrite it ever
@@ -90,7 +96,7 @@ export function createSideSession(
   liveLeafId?: string | null,
   name: string = SIDE_SESSION_NAME,
 ): { sessionId: string; path: string } {
-  const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
+  const copy = copySessionBranch(sourcePath, liveLeafId, () => name, "keep");
   const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
   const firstEntry = JSON.parse(first) as { parentId?: string | null };
   const metadata = createSideMetadataEntry(copy.sourceSessionId, `side-${randomUUID()}`, firstEntry.parentId ?? null);
@@ -112,8 +118,10 @@ export function createSideSession(
  * `session_info` names, into a new session of `targetCwd`, filed under that
  * folder's session directory, header `parentSession` = the source. The source
  * stays as it was. Like the sidebar's Fork, it runs on disk with no runtime,
- * and refuses what that refuses: a subagent's or side chat's metadata would
- * fold the copy into a family it no longer belongs to. Offered only where pi
+ * and refuses what that refuses: a subagent's metadata would fold the copy
+ * into a family it no longer belongs to. A side chat's copy detaches instead
+ * (stripSideFromSessionCopy()): the side metadata and boundary messages go, so
+ * it reads as a fork of the side chat. Offered only where pi
  * offers it: a source whose own folder still exists is refused (`cwd-exists`).
  */
 export function forkSessionIntoCwd(sourcePath: string, targetCwd: string): { sessionId: string; path: string } {
@@ -135,7 +143,7 @@ export function forkSessionIntoCwd(sourcePath: string, targetCwd: string): { ses
   if (readSubagentRun(entries, "", sourcePath)) {
     throw new SessionForkError("subagent", "A subagent session cannot be forked");
   }
-  if (readSideRelation(entries)) throw new SessionForkError("side", "A side chat cannot be forked");
+  const sideRelation = readSideRelation(entries);
   if (!entries.some((entry) => entry.type === "message")) {
     throw new SessionForkError("empty", "Nothing to fork: the session has no messages");
   }
@@ -143,6 +151,7 @@ export function forkSessionIntoCwd(sourcePath: string, targetCwd: string): { ses
   const fork = SessionManager.forkFrom(sourcePath, targetCwd);
   const path = fork.getSessionFile();
   if (!path || !existsSync(path)) throw new Error("Failed to fork the session");
+  if (sideRelation) stripSideFromSessionCopy(path);
   return { sessionId: fork.getSessionId(), path };
 }
 
@@ -150,6 +159,7 @@ function copySessionBranch(
   sourcePath: string,
   liveLeafId: string | null | undefined,
   nameFor: (source: SessionManager) => string | undefined,
+  sideSource: "keep" | "strip",
 ): { sessionId: string; path: string; name: string | undefined; sourceSessionId: string; toolSelection: string[] | undefined; branchSystemMessages: ReturnType<typeof collectBranchSystemMessages> } {
   const live = liveLeafId !== undefined;
   // SessionManager.open() of a missing path silently starts an empty session.
@@ -174,11 +184,11 @@ function copySessionBranch(
   if (readSubagentRun(branch, "", sourcePath)) {
     throw new SessionForkError("subagent", "A subagent session cannot be forked");
   }
-  // The same read for a side chat: forking it would leak its parent's context
-  // into a visible session (ADR 0007; promote is the intended path).
-  if (readSideRelation(branch)) {
-    throw new SessionForkError("side", "A side chat cannot be forked");
-  }
+  // A side chat is forked by detaching (ADR 0007): the copy drops the side
+  // metadata and the boundary messages, so the parent's context shows as its
+  // own history and it reads as a fork of the side chat. createSideSession
+  // keeps them instead: a side chat of a side chat is still one.
+  const sideRelation = readSideRelation(branch);
   if (!branch.some((entry) => entry.type === "message")) {
     throw new SessionForkError("empty", "Nothing to fork: the session has no messages");
   }
@@ -198,10 +208,106 @@ function copySessionBranch(
     writeUnflushedSession(manager, path);
   }
   if (!path || !existsSync(path)) throw new Error("Failed to fork the session");
+  if (sideRelation && sideSource === "strip") stripSideFromSessionCopy(path);
   return { sessionId: manager.getSessionId(), path, name, sourceSessionId, toolSelection, branchSystemMessages };
 }
 
 /** The branch's system messages: they carry the prompt and the tool loadout. */
 function collectBranchSystemMessages(branch: ReturnType<SessionManager["getBranch"]>) {
   return branch.flatMap((entry) => (entry.type === "message" && entry.message.role === "system" ? [entry.message] : []));
+}
+
+/**
+ * The entries without their `pi-web:side` metadata entries and hidden boundary
+ * messages, what they chained together re-chained directly: a removed entry's
+ * children chain to its nearest surviving ancestor, so the path from the first
+ * copied entry to the leaf resolves the same without them.
+ */
+function withoutSideEntries(entries: readonly SessionEntry[]): SessionEntry[] {
+  const removedIds = new Set(entries.flatMap((entry) => (
+    (entry.type === "custom" && entry.customType === SIDE_META_TYPE)
+    || (entry.type === "custom_message" && entry.customType === SIDE_BOUNDARY_MESSAGE_TYPE)
+  ) ? [entry.id] : []));
+  if (removedIds.size === 0) return [...entries];
+
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const resolvedParentOf = new Map<string, string | null>();
+  const resolveParent = (id: string | null): string | null => {
+    while (id !== null && removedIds.has(id)) {
+      const cached = resolvedParentOf.get(id);
+      if (cached !== undefined) return cached;
+      const parent = byId.get(id)?.parentId ?? null;
+      const resolved = typeof parent === "string" ? resolveParent(parent) : null;
+      resolvedParentOf.set(id, resolved);
+      return resolved;
+    }
+    return id;
+  };
+
+  return entries
+    .filter((entry) => !removedIds.has(entry.id))
+    .map((entry) => {
+      if (typeof entry.parentId === "string" && removedIds.has(entry.parentId)) {
+        return { ...entry, parentId: resolveParent(entry.parentId) };
+      }
+      return entry;
+    });
+}
+
+/**
+ * A copy taken from a side chat must not read as one (ADR 0007): the
+ * `pi-web:side` metadata entries and the hidden boundary messages are
+ * rewritten out of the copy (withoutSideEntries()), so the inherited history
+ * shows as its own and it reads as a fork of the side chat it came from. The
+ * source is untouched; the copy is brand new, so this is the only rewrite it
+ * ever gets. The side entries may be absent (a branch compacted past the
+ * boundary): the copy is left as it is.
+ */
+export function stripSideFromSessionCopy(copyPath: string): void {
+  const raw = readFileSync(copyPath, "utf8");
+  const lines = raw.split("\n");
+  const header = lines[0] ? JSON.parse(lines[0]) as { type?: string } : undefined;
+  if (header?.type !== "session") throw new Error("Not a pi session file");
+  const entries: SessionEntry[] = [];
+  for (const line of lines.slice(1)) {
+    if (!line) continue;
+    entries.push(JSON.parse(line) as SessionEntry);
+  }
+  const kept = withoutSideEntries(entries);
+  if (kept.length === entries.length) return;
+  writeSessionFileAtomicSync(copyPath, [lines[0], ...kept.map((entry) => JSON.stringify(entry))].join("\n") + (raw.endsWith("\n") ? "\n" : ""));
+}
+
+/**
+ * Promote a side chat to a visible fork of its parent (ADR 0007's follow-up):
+ * the file rewritten without its `pi-web:side` metadata entry and its hidden
+ * boundary message, what they chained together re-chained directly. The copy
+ * then reads as what it already was on disk: a branch of the parent under a
+ * header `parentSession` (`createBranchedSession()` wrote it), so the list
+ * shows it as a fork and reopening starts a normal session, without the side
+ * tool policy. The pins stay: ones the branch copied, as any fork carries
+ * them, and the creation one, which holds the parent's preset until the Tools
+ * panel changes it. The boundary note goes because it says which tools the
+ * side chat runs — untrue the moment it is not one.
+ *
+ * The wrapper must be shut down first (the route does, and refuses a run):
+ * a live wrapper keeps the metadata and policy in memory, and pi would append
+ * to a file whose head this rewrite moves. Ids and the entry order are kept;
+ * only the removed lines go, so a killed write costs the promotion, not the
+ * session (atomic-file.ts).
+ */
+export function promoteSideSession(sessionPath: string): void {
+  const raw = readFileSync(sessionPath, "utf8");
+  const lines = raw.split("\n");
+  const header = lines[0] ? JSON.parse(lines[0]) as { type?: string } : undefined;
+  if (header?.type !== "session") throw new Error("Not a pi session file");
+  const entries: SessionEntry[] = [];
+  for (const line of lines.slice(1)) {
+    if (!line) continue;
+    entries.push(JSON.parse(line) as SessionEntry);
+  }
+  if (!hasSideMetadata(entries)) throw new SessionForkError("not-side", "This session is not a side chat");
+
+  const kept = withoutSideEntries(entries);
+  writeSessionFileAtomicSync(sessionPath, [lines[0], ...kept.map((entry) => JSON.stringify(entry))].join("\n") + (raw.endsWith("\n") ? "\n" : ""));
 }

@@ -36,6 +36,7 @@ import type { ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } fro
 import { WebPluginHost } from "./web-plugins";
 import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents";
 import { hasSideMetadata } from "./side-session";
+import { stripSideFromSessionCopy } from "./session-fork";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
 import { resolveShellTools } from "./powershell-settings";
@@ -1252,13 +1253,6 @@ export class AgentSessionWrapper {
     invalidateSessionListCache();
   }
 
-  /** A copy of a side chat would be read as one, or show its parent's history as a new session. */
-  private refuseForkOfSideChat(): void {
-    if (hasSideMetadata(this.inner.sessionManager.getEntries())) {
-      throw refusal("A side chat cannot be forked", 409);
-    }
-  }
-
   /** An event pi-web adds to pi's own, in the shape the browser reads (`lib/agent-events.ts`). */
   private emitPiWeb(event: PiWebAgentEvent): void {
     this.emit(event);
@@ -2096,7 +2090,6 @@ export class AgentSessionWrapper {
     if (this.shellRunning) {
       throw refusal("Cannot fork while a shell command is running", 409);
     }
-    this.refuseForkOfSideChat();
     const entryId = command.entryId as string;
     // pi's fork asks `session_before_fork` handlers first: one may cancel it, or
     // ask (a dialog in the page) whether to restore the code to that point. Not
@@ -2110,11 +2103,18 @@ export class AgentSessionWrapper {
     }
     // Forking copies finished entries from disk into a new file and never
     // touches this AgentSession, so a running source keeps its run. Only an
-    // idle source is shut down, because the browser moves to the child.
-    const keepSource = this.isSessionRunningForReplacement();
+    // idle source is shut down, because the browser moves to the child. A side
+    // chat keeps running too: the copy opens in the main chat, and the chat's
+    // own tab stays alive — a shutdown would end it, as ctx.shutdown() does.
+    const keepSource = this.isSessionRunningForReplacement()
+      || hasSideMetadata(this.inner.sessionManager.getEntries());
     return this.withSessionReplacement("fork", async () => {
       const sessionManager = this.inner.sessionManager;
       const currentSessionFile = this.inner.sessionFile;
+      // The copy leaves the family (ADR 0007): its side metadata entries and
+      // boundary messages are stripped below, so it reads as a fork of the
+      // side chat, not as a hidden member.
+      const sideChat = hasSideMetadata(sessionManager.getEntries());
 
       if (!sessionManager.isPersisted()) return { cancelled: true };
       if (!currentSessionFile) throw new Error("Persisted session is missing a session file");
@@ -2174,6 +2174,7 @@ export class AgentSessionWrapper {
       }
 
       const newSessionId = forkedManager.getSessionId();
+      if (sideChat) stripSideFromSessionCopy(newSessionFile);
       cacheSessionPath(newSessionId, newSessionFile);
       invalidateSessionListCache();
       if (!keepSource) await this.shutdownAfterSessionReplacement("fork");
@@ -2186,7 +2187,6 @@ export class AgentSessionWrapper {
     if (this.shellRunning) {
       throw refusal("Cannot fork while a shell command is running", 409);
     }
-    this.refuseForkOfSideChat();
     const entryId = command.entryId as string;
     const sessionManager = this.inner.sessionManager;
     const currentSessionFile = this.inner.sessionFile;
@@ -2199,6 +2199,7 @@ export class AgentSessionWrapper {
     const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
     const forkedPath = sourceManager.createBranchedSession(entryId);
     if (!forkedPath) throw new Error("Failed to create forked session");
+    if (hasSideMetadata(sessionManager.getEntries())) stripSideFromSessionCopy(forkedPath);
 
     const newSessionId = SessionManager.open(forkedPath, sessionDir).getSessionId();
     cacheSessionPath(newSessionId, forkedPath);
@@ -2211,7 +2212,6 @@ export class AgentSessionWrapper {
     if (this.isSessionRunningForReplacement()) {
       throw refusal("Cannot clone while the session is running", 409);
     }
-    this.refuseForkOfSideChat();
     const sessionManager = this.inner.sessionManager;
     const currentSessionFile = this.inner.sessionFile;
     const leafId = typeof command.leafId === "string" ? command.leafId : sessionManager.getLeafId();
@@ -2239,7 +2239,10 @@ export class AgentSessionWrapper {
       const newSessionId = SessionManager.open(clonedPath, sessionDir).getSessionId();
       cacheSessionPath(newSessionId, clonedPath);
       invalidateSessionListCache();
-      await this.shutdownAfterSessionReplacement("clone");
+      // A side chat's copy detaches (ADR 0007), and the chat itself keeps
+      // running: its tab stays, and a shutdown would end it.
+      if (hasSideMetadata(sessionManager.getEntries())) stripSideFromSessionCopy(clonedPath);
+      else await this.shutdownAfterSessionReplacement("clone");
       return { cancelled: false, newSessionId };
     });
   }

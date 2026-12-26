@@ -39,6 +39,18 @@ export function isHiddenRelation(relation: SessionInfo["relation"]): relation is
   return relation?.kind === "subagent" || relation?.kind === "side";
 }
 
+/**
+ * The family a session belongs to, read off the session alone: a hidden
+ * member's root is its parent, every other session (root, fork, transient)
+ * is its own. Where the full family list matters, `getSessionFamily()` does
+ * more; this answers only "which root would the strip's Main agent row name".
+ */
+export function familyRootId(session: Pick<SessionInfo, "id" | "relation"> | null | undefined): string | null {
+  if (!session) return null;
+  const relation = session.relation;
+  return relation?.kind === "side" || relation?.kind === "subagent" ? relation.parentSessionId : session.id;
+}
+
 export interface SessionFamily {
   root: SessionInfo;
   /** Every hidden member of the family: subagent runs and side chats (ADR 0007). */

@@ -119,6 +119,8 @@ interface Props {
   panel?: boolean;
   /** `/side`: a side chat was forked from this session; open its tab. */
   onSideSession?: (session: SessionInfo, prompt: string | null) => void;
+  /** The Agents switcher's New side chat for the family: the message footer's Side chat button in a subagent calls it with the family's root. */
+  onNewSideChat?: (rootSessionId: string) => Promise<string | null>;
   modelsRefreshKey?: number;
   chatInputRef?: React.RefObject<ChatInputHandle | null>;
   /**
@@ -316,7 +318,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, durationMs, cost, ca
 /** Whether this page has already put the caret in the main composer once (#1973). */
 let composerFocusedOnPageLoad = false;
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onCwdChange, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, onSideSession, onNewSideChat, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onCwdChange, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -475,11 +477,24 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, [handleFork]);
 
   // The message footer's Side chat button: the copy holds the whole conversation,
-  // so it takes no message; a refusal is a notice, as the composer's is.
+  // so it takes no message. On the chat's own session and in a side chat it forks
+  // that session — a side chat nests (ADR 0007); in a subagent it forks the
+  // family's root, as the Agents switcher's New side chat does, since a subagent
+  // session cannot be forked. A refusal is a notice, as the composer's is.
+  const familySideChatRootId = session?.relation?.kind === "subagent"
+    ? session.relation.parentSessionId
+    : null;
+  const sideChatFromMessageAvailable = !bashRunning && !isNew
+    && (familySideChatRootId ? Boolean(onNewSideChat) : Boolean(onSideSession));
   const sideChatFromMessage = useCallback(async () => {
+    if (familySideChatRootId && onNewSideChat) {
+      const refusal = await onNewSideChat(familySideChatRootId);
+      if (refusal) addNotice({ type: "error", message: refusal });
+      return;
+    }
     const refusal = await startSideChat(null);
     if (refusal) addNotice({ type: "error", message: refusal });
-  }, [addNotice, startSideChat]);
+  }, [addNotice, familySideChatRootId, onNewSideChat, startSideChat]);
 
   const [worktreeState, setWorktreeState] = useState<WorktreeState | null>(null);
   const [homeDir, setHomeDir] = useState<string>("");
@@ -1282,7 +1297,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       ref={chatInputRef}
       onSend={handleSend}
       onAbort={handleAbort}
-      onSideChat={onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined}
+      onSideChat={onSideSession && session?.relation?.kind !== "subagent" ? askInSideChat : undefined}
       onSteer={agentRunning ? handleSteer : undefined}
       onFollowUp={agentRunning ? handleFollowUp : undefined}
       onPromptWithStreamingBehavior={agentRunning ? handlePromptWithStreamingBehavior : undefined}
@@ -1507,7 +1522,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
                     entryId={entryIds[idx]}
                     searchBlock={entryIds[idx] === pendingSearchScroll?.entryId ? searchBlock : undefined}
                     onFork={bashRunning || isNew ? undefined : forkFromMessage}
-                    onSideChat={onSideSession && !isHiddenRelation(session?.relation) && !bashRunning && !isNew ? sideChatFromMessage : undefined}
+                    onSideChat={sideChatFromMessageAvailable ? sideChatFromMessage : undefined}
                     forkEntryId={liveEntryId}
                     forking={forkingEntryId === (entryIds[idx] ?? liveEntryId)}
                     onEditContent={sessionBusy ? undefined : handleEditContent}
@@ -1747,7 +1762,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         <QuoteSelectionPopover
           rootRef={messageContentRef}
           chatInputRef={chatInputRef}
-          startSideChat={onSideSession && !isHiddenRelation(session?.relation) ? startSideChat : undefined}
+          startSideChat={onSideSession && session?.relation?.kind !== "subagent" ? startSideChat : undefined}
         />
       )}
 

@@ -2,10 +2,11 @@
 
 ## Status
 
-Accepted. Implemented, except the two follow-ups at the end. Decision 3's tool
+Accepted. Implemented, except the two follow-ups still open at the end. Decision 3's tool
 policy, and 4 and 5 with it, were revised in place after implementation: the
 narrowed allow-list made providers that fold tool changes into the head drop
-the parent's cache from token one (see the notes in those decisions).
+the parent's cache from token one (see the notes in those decisions). The
+promote follow-up (Decision 8) landed after that.
 
 ## Context
 
@@ -121,8 +122,44 @@ task or losing the parent's context.
    the parent with the side chat's tab (#1638). Usage counts only entries newer than
    `createdAt`, or the parent's would count again.
 
-7. **Refusals.** `not_found`, `unsaved`, `empty`, `subagent`, `side` (no nesting). A
-   side chat cannot be forked: the copy would be read as one.
+7. **Refusals.** `not_found`, `unsaved`, `empty`, `subagent`, `not-side` (promote).
+   A visible fork of a side chat — a message's New session, `/clone`, the
+   sidebar's Fork, a fork into another folder — detaches instead: the copy drops
+   every `pi-web:side` metadata entry and hidden boundary message
+   (`stripSideFromSessionCopy()`, the same rewrite promote makes), what they
+   chained together re-chained directly, so the inherited history shows as the
+   copy's own and it reads as a fork of the side chat it came from. The source
+   stays as it was, and a copy taken through the wrapper (`fork`, `clone`)
+   leaves the side chat's wrapper alive: the copy opens in the main chat, and
+   the chat's own tab keeps it — a shutdown would end it, as `ctx.shutdown()`
+   does. A side chat of a side chat is allowed too: `/side` on a side chat forks
+   that side chat, not the family's root, and the copy carries its own
+   `pi-web:side` entry written before the inherited one (re-chained underneath
+   it), so the file's first side entry — what bounded head reads and
+   `readSideRelation()` find — names the side chat it was forked from. The
+   inherited boundary stays mid-history where the source's chat started; the new
+   one ends the copy.
+
+8. **Promote: the side chat becomes a visible fork of its parent.** The Agents
+   switcher's side-chat row grows the fork button (`sideChat.promote`): the same
+   session file, its `pi-web:side` metadata entry and its hidden boundary message
+   rewritten out (`promoteSideSession()`, `POST /api/sessions/[id]/promote`), what
+   they chained together re-chained directly, so the path from the first copied
+   entry to the leaf resolves the same without them. The file already was a branch
+   of the parent under a header `parentSession` (`createBranchedSession()` wrote
+   it), so the list now shows it as a fork and reopening starts a normal session,
+   without the side tool policy. The boundary note goes with the metadata because
+   it says which tools the side chat runs — untrue the moment it is not one. The
+   tool pins stay: ones the branch copied, as any fork carries them, and the
+   creation one, which holds the parent's preset until the Tools panel changes it.
+   The same id and file keep the usage numbers, the draft and the sidebar state.
+   A live wrapper keeps the metadata and the policy in memory, so the route shuts
+   it down first (refusing while it runs), and the page moves off the session
+   before it asks: its tab closes, and a main chat showing it goes back to the
+   parent, its ended view otherwise sitting dead as after an extension's
+   `ctx.shutdown()`. Promote is a rewrite of this one file, not a copy: a copy
+   of a side chat detaches instead (Decision 7), which turns a fork from a
+   message or `/clone` into the everyday way out.
 
 ## Consequences
 
@@ -138,6 +175,5 @@ task or losing the parent's context.
 ## Follow-ups
 
 - Send a side chat's reply back to the parent as a user-triggered custom message.
-- Promote a side chat to a visible fork by rewriting its metadata entry out.
 - Do not persist a side chat that never received a message: a promptless `/side`
   currently copies the parent before anyone types in it.

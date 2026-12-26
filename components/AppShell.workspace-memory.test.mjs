@@ -8,6 +8,16 @@ import { createJiti } from "jiti";
 const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const draftStore = await jiti.import("@/lib/draft-store");
+const { familyRootId } = await jiti.import("@/lib/session-family");
+const { readFamilyView } = await jiti.import("./family-view-state.ts");
+
+// Identifiers the shell's family-view redirect reads; the memory itself is
+// faked per test (sessionStorage is undefined in the vm sandbox).
+const familyViewContext = {
+  familyRootId,
+  readFamilyView,
+  selectedSessionRef: { current: null },
+};
 
 function callbackBody(name, nextName) {
   const start = source.indexOf(`const ${name} = useCallback`);
@@ -35,7 +45,7 @@ test("explicit context changes invalidate a pending workspace restore", () => {
 test("all active-session transitions share one persistence effect", () => {
   assert.match(
     source,
-    /useEffect\(\(\) => \{\s+if \(selectedSession\) \{[\s\S]*?setLastOpenSession\(projectKey, selectedSession\.id\);\s+setTabOpenSession\(selectedSession\.id\);\s+return;\s+\}\s+if \(newSessionCwd\) setTabOpenNewSession\(newSessionCwd\);\s+\}, \[newSessionCwd, selectedSession\]\);/,
+    /useEffect\(\(\) => \{\s+if \(selectedSession\) \{[\s\S]*?setLastOpenSession\(projectKey, selectedSession\.id\);\s+setTabOpenSession\(selectedSession\.id\);[\s\S]*?const shownRootId = familyRootId\(selectedSession\);[\s\S]*?rememberFamilyView\(shownRootId, selectedSession\.id\);[\s\S]*?return;\s+\}\s+if \(newSessionCwd\) setTabOpenNewSession\(newSessionCwd\);\s+\}, \[newSessionCwd, selectedSession\]\);/,
   );
 });
 
@@ -91,6 +101,7 @@ test("a linked session that is gone gets no other session in its place (#1168)",
         newSessionDraftId: "initial",
         selectedSession: null,
         sessionCatalog: [lastOpen, otherLastOpen],
+        ...familyViewContext,
         sessionKey: 0,
       });
       context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
@@ -183,6 +194,8 @@ test("New restores the draft after session navigation and workspace auto-restore
         newSessionDraftId: "initial",
         selectedSession: null,
         sessionCatalog: [],
+    ...familyViewContext,
+        ...familyViewContext,
         sessionKey: 0,
       });
       context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
@@ -289,6 +302,7 @@ test("New in another project adopts it up front and parks the composer's draft",
     newSessionDraftId: "first",
     selectedSession: null,
     sessionCatalog: [],
+    ...familyViewContext,
     sessionKey: 0,
   });
   context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
@@ -377,6 +391,7 @@ test("the composer's bar moves the fresh composer's draft and model picks instea
     newSessionDraftId: "first",
     selectedSession: null,
     sessionCatalog: [],
+    ...familyViewContext,
     sessionKey: 0,
   });
   context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
@@ -548,6 +563,7 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
     newSessionDraftId: "first",
     selectedSession: null,
     sessionCatalog: [],
+    ...familyViewContext,
     sessionKey: 0,
   });
   context.invalidateWorkspaceRestore = () => context.workspaceRestoreTokenRef.current++;
@@ -580,4 +596,81 @@ test("a new session puts the caret in the fresh composer on desktop only (#1313)
   context.isMobile = true;
   context.navigate.handleNewSession("kb-2", "/p1");
   assert.equal(frames.length, 0);
+});
+
+test("returning to a family from outside restores the member the main chat showed", () => {
+  const callbacks = callbackBody("handleSelectSession", "handleNewSession");
+  const root = { id: "root-1", cwd: "/p1", projectKey: "/p1" };
+  const member = { id: "side-1", cwd: "/p1", projectKey: "/p1", relation: { kind: "side", parentSessionId: "root-1" } };
+  const other = { id: "other-1", cwd: "/p2", projectKey: "/p2" };
+
+  function contextFor(previous, views) {
+    const urls = [];
+    const context = vm.createContext({
+      noteSessionNavigation() {},
+      ...draftStore,
+      crypto: globalThis.crypto,
+      URLSearchParams,
+      window: { location: { pathname: "/", search: "" } },
+      router: { replace: (url) => urls.push(url) },
+      workspaceKeyOf: (value) => value.projectKey ?? value.cwd,
+      useCallback: (callback) => callback,
+      activeCwd: null,
+      newSessionCwd: null,
+      changeFileWorkspace() {},
+      switchProjectFileTabs() {},
+      activeNewSessionDraftKeyRef: { current: null },
+      activeProjectKeyRef: { current: null },
+      isMobile: false,
+      selectedSession: previous,
+      sessionCatalog: [root, member, other],
+      sessionKey: 0,
+      ...familyViewContext,
+      selectedSessionRef: { current: previous },
+      readFamilyView: (id) => views[id] ?? null,
+    });
+    context.urls = urls;
+    context.invalidateWorkspaceRestore = () => {};
+    for (const [setter] of callbacks.matchAll(/\bset[A-Z]\w*(?=\()/g)) {
+      const state = setter[3].toLowerCase() + setter.slice(4);
+      context[setter] = (value) => {
+        context[state] = typeof value === "function" ? value(context[state]) : value;
+      };
+    }
+    vm.runInContext(stripTypeScriptTypes(`${callbacks}
+      globalThis.navigate = { handleSelectSession };
+    `), context);
+    return context;
+  }
+
+  // The memory says the main chat showed the side chat: the parent's row picks it back up.
+  let context = contextFor(other, { "root-1": "side-1" });
+  context.navigate.handleSelectSession(root);
+  assert.equal(context.selectedSession.id, "side-1", "the remembered member comes back");
+  assert.ok(context.urls.includes("?session=side-1"));
+
+  // An explicit member pick (the switcher's row) lands as clicked.
+  context = contextFor(other, { "root-1": "side-1" });
+  context.navigate.handleSelectSession(member);
+  assert.equal(context.selectedSession.id, "side-1");
+
+  // From inside the family (the Main agent chip) the root lands as clicked,
+  // and the memory moves with it: a later return restores the root.
+  context = contextFor(member, { "root-1": "side-1" });
+  context.navigate.handleSelectSession(root);
+  assert.equal(context.selectedSession.id, "root-1", "no redirect inside the family");
+
+  // A search hit's parent (entryId) is an exact target.
+  context = contextFor(other, { "root-1": "side-1" });
+  context.navigate.handleSelectSession(root, false, "entry-9");
+  assert.equal(context.selectedSession.id, "root-1");
+
+  // A remembered member that is gone, or no longer a family member
+  // (promoted to a fork), leaves the root as clicked.
+  context = contextFor(other, { "root-1": "deleted" });
+  context.navigate.handleSelectSession(root);
+  assert.equal(context.selectedSession.id, "root-1");
+  context = contextFor(other, { "root-1": "other-1" });
+  context.navigate.handleSelectSession(root);
+  assert.equal(context.selectedSession.id, "root-1");
 });

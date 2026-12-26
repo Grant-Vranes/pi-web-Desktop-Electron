@@ -158,6 +158,8 @@ function makeTempSessionId(): string {
 export interface SelectSessionOptions {
   /** Leave a phone's drawer open: the sidebar has more to show (a fork's revealed row and its toast). */
   keepSidebarOpen?: boolean;
+  /** Land on this exact session: a search hit's parent or a notification's target, never the family's remembered member. */
+  exact?: boolean;
 }
 
 interface Props {

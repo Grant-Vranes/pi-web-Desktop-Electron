@@ -44,6 +44,7 @@ import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
+import { readFamilyView, rememberFamilyView } from "./family-view-state";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import { useI18n } from "@/hooks/useI18n";
@@ -102,9 +103,9 @@ import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY, type ToolEntry } from "@/lib/tool-presets";
-import { createSideChat, deleteFamilyMember } from "@/lib/side-chat-client";
+import { createSideChat, deleteFamilyMember, promoteSideChat } from "@/lib/side-chat-client";
 import { sideChatHit } from "@/lib/session-search-hit";
-import { getAgentStripMembers, getAgentsBadge, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
+import { familyRootId, getAgentStripMembers, getAgentsBadge, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
 import { getLastSettingsSection, settingsSectionRequiresProject, type SettingsSection } from "@/lib/settings-navigation";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { loadAgentStripLocked, saveAgentStripLocked } from "@/lib/agent-strip-lock";
@@ -955,6 +956,10 @@ export function AppShell() {
         ?? workspaceKeyOf(selectedSession);
       setLastOpenSession(projectKey, selectedSession.id);
       setTabOpenSession(selectedSession.id);
+      // The family member the main chat shows is this tab's memory too, so
+      // returning to the family from another session restores it (ADR 0007).
+      const shownRootId = familyRootId(selectedSession);
+      if (shownRootId) rememberFamilyView(shownRootId, selectedSession.id);
       return;
     }
     if (newSessionCwd) setTabOpenNewSession(newSessionCwd);
@@ -1130,6 +1135,26 @@ export function AppShell() {
   }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext, switchProjectFileTabs]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
+    // Returning to a family from outside it restores the member the main chat
+    // showed last: the strip and the switcher put a side chat or subagent in
+    // the main chat while the sidebar keeps highlighting the parent's row, so
+    // picking that row again used to drop the family's focus back on the main
+    // agent. An explicit member pick (the switcher's rows, the Main agent
+    // chip) still lands as clicked — the previous session is then inside the
+    // family — and exact targets (a search hit's parent, a notification) and
+    // restores always pick their own session.
+    if (!isRestore && !entryId && !options?.exact
+      && familyRootId(session) === session.id
+      && familyRootId(selectedSessionRef.current) !== session.id) {
+      const rememberedId = readFamilyView(session.id);
+      const member = rememberedId && rememberedId !== session.id
+        ? sessionCatalog.find((item) => item.id === rememberedId)
+        : undefined;
+      if (member && familyRootId(member) === session.id) {
+        handleSelectSession(member, false, undefined, undefined, options);
+        return;
+      }
+    }
     // A sidebar pick still waiting for its view yields to this one.
     noteSessionNavigation();
     setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
@@ -1182,7 +1207,7 @@ export function AppShell() {
     if (!isRestore || new URLSearchParams(window.location.search).get("session") !== session.id) {
       router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
     }
-  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession, switchProjectFileTabs]);
+  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession, sessionCatalog, switchProjectFileTabs]);
 
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
     noteSessionNavigation();
@@ -1266,14 +1291,14 @@ export function AppShell() {
     // avoids a full detail round trip just to obtain the SessionInfo.
     const catalogued = sessionCatalog.find((s) => s.id === sessionId);
     if (catalogued && !catalogued.transient) {
-      handleSelectSession(catalogued);
+      handleSelectSession(catalogued, false, undefined, undefined, { exact: true });
       return;
     }
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" });
       const data = await response.json() as { info?: SessionInfo; error?: string };
       if (!response.ok || !data.info) throw new Error(data.error ?? `HTTP ${response.status}`);
-      handleSelectSession(data.info);
+      handleSelectSession(data.info, false, undefined, undefined, { exact: true });
     } catch (error) {
       console.error("[pi-web] failed to open session:", error instanceof Error ? error.message : error);
     }
@@ -1313,7 +1338,7 @@ export function AppShell() {
         tag,
         onClick: () => {
           window.focus();
-          if (targetSession) handleSelectSession(targetSession);
+          if (targetSession) handleSelectSession(targetSession, false, undefined, undefined, { exact: true });
         },
       });
     };
@@ -1676,7 +1701,7 @@ export function AppShell() {
     if (!target || !parent) return;
     // The side chat is listed at once: a tab restore keeps only listed sessions.
     setSessionCatalog((prev) => (prev.some((item) => item.id === session.id) ? prev : [session, ...prev]));
-    if (!openSideChatTab(session, target.label)) handleSelectSession(parent);
+    if (!openSideChatTab(session, target.label)) handleSelectSession(parent, false, undefined, undefined, { exact: true });
   }, [handleSelectSession, openSideChatTab, sessionCatalog, translate]);
 
   // `/side` landed (hooks/useAgentSession): open the forked chat's tab, seed
@@ -1799,6 +1824,22 @@ export function AppShell() {
     }
     return null;
   }, [handleCloseFileTab, handleSelectSession, handleSessionDeleted]);
+
+  // The Agents switcher's Promote on a side chat (ADR 0007's follow-up): the
+  // same file becomes a visible fork of its parent, a row of its own in the
+  // sidebar. The route shuts the session's wrapper down, so the page leaves it
+  // first: its tab closes, and a main chat showing it goes back to the parent
+  // (its ended view would otherwise sit dead, as after an extension shutdown).
+  const handlePromoteFamilyMember = useCallback(async (sessionId: string, root: SessionInfo): Promise<string | null> => {
+    handleCloseFileTab(`agent:${sessionId}`);
+    if (selectedSessionRef.current?.id === sessionId) handleSelectSession(root);
+    const result = await promoteSideChat(sessionId, translate);
+    if ("error" in result) return result.error;
+    // The row stays, no longer folded into the family: its relation is a fork now.
+    setSessionCatalog((prev) => prev.map((item) => (item.id === sessionId ? result.session : item)));
+    setRefreshKey((key) => key + 1);
+    return null;
+  }, [handleCloseFileTab, handleSelectSession, translate]);
 
   // One session, one chat: opening a subagent or side chat in the main chat closes its tab.
   const selectedSessionId = selectedSession?.id;
@@ -3039,6 +3080,7 @@ export function AppShell() {
                   onToggleSubagentTab={handleToggleSubagentTab}
                   onNewSideChat={() => handleNewSideChat(activeSessionFamily.root.id)}
                   onDeleteSession={(sessionId) => handleDeleteFamilyMember(sessionId, activeSessionFamily.root)}
+                  onPromoteSession={(sessionId) => handlePromoteFamilyMember(sessionId, activeSessionFamily.root)}
                 />
               )}
               {activeTopPanel === "system" && (
@@ -3310,6 +3352,7 @@ export function AppShell() {
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
               onSideSession={handleSideSession}
+              onNewSideChat={handleNewSideChat}
               modelsRefreshKey={modelsRefreshKey}
               chatInputRef={chatInputRef}
               onToolbarFeed={handleToolbarFeed}
@@ -3556,6 +3599,8 @@ export function AppShell() {
               quoteSelectionEnabled={quoteSelectionEnabled}
               onOpenFile={handleOpenLinkedFile}
               onOpenSubagent={handleOpenSubagentTab}
+              onNewSideChat={handleNewSideChat}
+              onSideSession={handleSideSession}
               onSessionForked={(newSessionId, session) => {
                 if (isMobile) setRightPanelOpen(false);
                 handleSessionForked(newSessionId, session);

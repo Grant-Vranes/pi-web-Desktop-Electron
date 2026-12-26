@@ -2215,9 +2215,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * message's first line. Answers the refusal to show, or null.
    */
   const startSideChat = useCallback(async (prompt: string | null, name?: string): Promise<string | null> => {
-    // The route refuses these too; a tab has nowhere to open another tab from.
-    const relationKind = opts.session?.relation?.kind;
-    if (relationKind === "side" || relationKind === "subagent") return translate(SIDE_REFUSAL_MESSAGES[relationKind]);
+    // The route refuses a subagent source too. A side chat is allowed: it forks
+    // that side chat (side chats nest), not the family's root.
+    if (opts.session?.relation?.kind === "subagent") return translate(SIDE_REFUSAL_MESSAGES.subagent);
     // Unlike the other built-ins, no ensureNewSession(): forking a session
     // that does not exist yet has nothing to inherit.
     const sourceId = sessionIdRef.current;
