@@ -12,7 +12,7 @@ const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, RUN_END_CLICK_GUARD_MS, filterModelOptions, isRunEndStrayClick, modelSupportsImageInput, stacksComposerLayout } = await jiti.import("./ChatInput.tsx");
 const { autoGrowTextarea, scrollTextareaCaretIntoView, replaceLinksWithMarkdown, replaceTextareaRange } = await jiti.import("../lib/composer-textarea.ts");
 const { attachPickedFiles, canRestoreUserMessage, getUserMessageText, getUserMessageDraftImages, readImageFile } = await jiti.import("../lib/composer-images.ts");
-const { BUILTIN_SLASH_COMMANDS, canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter } = await jiti.import("../lib/composer-slash-commands.ts");
+const { BUILTIN_SLASH_COMMANDS, canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter, extractSlashToken } = await jiti.import("../lib/composer-slash-commands.ts");
 const { cycleListIndex, getUpwardMenuMaxHeight, showCompletionMenu } = await jiti.import("../lib/composer-menus.ts");
 const { composerKeyAction } = await jiti.import("../lib/composer-keys.ts");
 const { effectiveEnterSendMode } = await jiti.import("../hooks/useEnterSendMode.ts");
@@ -308,7 +308,7 @@ test("a plain-text paste the browser dropped is inserted from the event's own te
       preventDefault() { nativeEvent.defaultPrevented = true; },
     }, {
       compact: false, processImageFiles() {}, pendingPasteRef,
-      valueRef: { current: "" }, setValue() {}, setHistoryMenuOpen() {}, updateAtQuery() {}, updateHashQuery() {},
+      valueRef: { current: "" }, setValue() {}, setHistoryMenuOpen() {}, updateSlashCaret() {}, updateAtQuery() {}, updateHashQuery() {},
     });
     if (inputFollows) pendingPasteRef.current = null;
     // Runs only timers of 0 ms.
@@ -335,6 +335,29 @@ test("slash and session menus hide a miss without waiting for whitespace", () =>
   assert.equal(showCompletionMenu("agent harness", 0), false);
   assert.equal(showCompletionMenu("agent", 1), true);
   assert.equal(showCompletionMenu("", 0), true);
+});
+
+test("the slash token is the caret's line as pi's TUI sees it", () => {
+  // The token alone in the draft; start is the index of the "/".
+  assert.deepEqual(extractSlashToken("/sk", 3), { start: 0, query: "sk" });
+  assert.deepEqual(extractSlashToken("/", 1), { start: 0, query: "" });
+  // Leading whitespace is skipped, as the TUI's trimStart does.
+  assert.deepEqual(extractSlashToken("  /sk", 5), { start: 2, query: "sk" });
+  // Text before the caret on the line ("hi /sk") is not a token.
+  assert.equal(extractSlashToken("hi /sk", 6), null);
+  // Text after the caret is never part of it: a command is summoned in front
+  // of a draft and sent with the rest as its arguments.
+  assert.deepEqual(extractSlashToken("/sk 帮我看看", 3), { start: 0, query: "sk" });
+  assert.deepEqual(extractSlashToken("帮我 /sk", 7), null);
+  // A space in the token hands the caret to argument completions instead.
+  assert.equal(extractSlashToken("/copy t", 7), null);
+  // Only the current line counts; a token on an earlier line does not follow.
+  assert.equal(extractSlashToken("/sk\nhi", 6), null);
+  assert.deepEqual(extractSlashToken("hi\n/sk", 6), { start: 3, query: "sk" });
+  // A caret before the token is no token at all.
+  assert.equal(extractSlashToken("/sk", 0), null);
+  // A caret past the end reads the whole text (programmatic caret fallback).
+  assert.deepEqual(extractSlashToken("/sk", 99), { start: 0, query: "sk" });
 });
 
 test("an empty menu can be dismissed but leaves the caret keys alone; IME owns its arrows", () => {

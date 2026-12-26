@@ -125,6 +125,30 @@ export function filterSlashCommands(
     .map(({ command }) => command);
 }
 
+/**
+ * The slash command token the caret sits in, as pi's TUI sees one
+ * (pi-tui's autocomplete.js): the current line's text before the caret,
+ * leading whitespace skipped, must start with "/" and hold no whitespace.
+ * Text after the caret is never part of the token — a completion keeps it —
+ * so a command can be summoned in front of a draft (caret at its start)
+ * and sent with the rest as the command's arguments. A "/" after other
+ * text on the line ("hi /sk") is not a token, and mid-message commands
+ * reach the model as plain text, as they do in pi.
+ */
+export interface SlashToken {
+  /** Index of the "/" in the draft. */
+  start: number;
+  /** The query typed after the "/", lower-cased; may be empty. */
+  query: string;
+}
+
+export function extractSlashToken(text: string, caret: number): SlashToken | null {
+  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
+  const match = /^(\s*)\/(\S*)$/.exec(text.slice(lineStart, caret));
+  if (!match) return null;
+  return { start: lineStart + match[1].length, query: match[2].toLowerCase() };
+}
+
 // Skill slash commands are named "skill:<skillName>"; look the skill up in the
 // dormancy map fetched from /api/skills. Unknown skills are treated as active.
 export function isDormantSkillCommand(command: SlashCommandPaletteItem, dormancy: Record<string, boolean>): boolean {

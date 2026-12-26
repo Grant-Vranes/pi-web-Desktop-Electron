@@ -79,6 +79,7 @@ import {
   filterSlashCommands,
   isDormantSkillCommand,
   buildSlashCommandLayout,
+  extractSlashToken,
 } from "@/lib/composer-slash-commands";
 import {
   attachPickedFiles,
@@ -515,6 +516,11 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const [argumentCaretRevision, setArgumentCaretRevision] = useState(0);
   const [slashMenuMaxHeight, setSlashMenuMaxHeight] = useState<number | null>(null);
   const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);
+  // Where the caret last was in the draft, at the same points the @ and # tokens
+  // re-derive (change, caret move, composition end). The slash token is read
+  // from this pair at render, and a programmatic draft edit clears it, as it
+  // clears those two tokens' state.
+  const [slashCaret, setSlashCaret] = useState<number | null>(null);
   const [atMenuMaxHeight, setAtMenuMaxHeight] = useState<number | null>(null);
   // # session autocomplete: like @ for files, but the completion inserts a
   // reference token whose transcript the server quotes at send time
@@ -593,6 +599,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       setAttachedReferences(next);
     }
     setHashQuery(null);
+    setSlashCaret(null);
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
@@ -616,6 +623,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       replaceTextareaRange(ta, 0, ta.value.length, text);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       requestAnimationFrame(() => autoGrowTextarea(ta));
     },
     pasteText(text: string) {
@@ -629,6 +637,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       replaceTextareaRange(ta, ta.selectionStart ?? ta.value.length, ta.selectionEnd ?? ta.value.length, text);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       requestAnimationFrame(() => autoGrowTextarea(ta));
     },
     insertIfEmpty(text: string) {
@@ -639,6 +648,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       setValue(text);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       requestAnimationFrame(() => {
         if (!ta) return;
         ta.focus();
@@ -658,6 +668,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       setValue(restoredText);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       setHistoryMenuOpen(false);
       setAttachedImages((prev) => {
         prev.forEach(revokeImagePreview);
@@ -681,6 +692,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       setValue(combined);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       requestAnimationFrame(() => {
         if (!ta) return;
         ta.focus();
@@ -720,6 +732,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       });
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       setHistoryMenuOpen(false);
     },
     restoreSubmission(text: string, images?: ChatDraftImage[], targetDraftKey?: string) {
@@ -767,6 +780,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       });
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
       setHistoryMenuOpen(false);
       if (images?.length) {
         setAttachedImages((current) => {
@@ -807,6 +821,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       replaceTextareaRange(ta, start, end, sep + text);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
     },
     insertQuote(text: string) {
       const ta = textareaRef.current;
@@ -819,6 +834,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       replaceTextareaRange(ta, start, end, quoteSeparator(ta.value.slice(0, start)) + text);
       setAtQuery(null);
       setHashQuery(null);
+      setSlashCaret(null);
     },
     addImages(files: File[]) {
       processImageFiles(files);
@@ -836,6 +852,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       const pos = start + sep.length + mentions.length;
       valueRef.current = newVal;
       setValue(newVal);
+      setSlashCaret(null);
       setAtQuery(null);
       requestAnimationFrame(() => {
         const current = textareaRef.current;
@@ -930,6 +947,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     setValue("");
     setAtQuery(null);
     setHashQuery(null);
+    setSlashCaret(null);
     setHistoryMenuOpen(false);
     if (draftKey) clearDraft(draftKey);
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDraft(draftKeyRef.current);
@@ -980,6 +998,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     setAttachedReferences(nextReferences);
     setAtQuery(null);
     setHashQuery(null);
+    setSlashCaret(null);
     setHistoryMenuOpen(false);
     setAttachedImages((prev) => {
       prev.forEach(revokeImagePreview);
@@ -1079,9 +1098,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     onSend,
   }), [value, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock]);
 
-  const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
-    ? value.slice(1).toLowerCase()
-    : null;
+  // The slash menu's token, as pi's TUI sees one (extractSlashToken): the
+  // current line's text before the caret must be the token, so the menu
+  // follows the caret like the @ and # menus do, and a command can be
+  // summoned in front of an existing draft (caret at its start) without the
+  // rest of the draft polluting the query — the completion keeps that text
+  // and sends it as the command's arguments.
+  const slashToken = !compact && slashCaret !== null ? extractSlashToken(value, slashCaret) : null;
+  const slashQuery = slashToken?.query ?? null;
 
   const filteredSlashCommands = (() => {
     if (slashQuery === null) return [];
@@ -1096,9 +1120,10 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     commands: displayedSlashCommands,
     groups: groupedSlashCommands,
   } = buildSlashCommandLayout(filteredSlashCommands, skillDormancy, slashQuery ?? "");
+  const slashTokenKey = slashToken === null ? null : `${slashToken.start}:${slashToken.query}`;
   const {
     open: slashTokenOpen, index: slashActiveIndex, select: setSlashActiveIndex, close: closeSlashMenu,
-  } = useTokenMenu(slashQuery, displayedSlashCommands.length);
+  } = useTokenMenu(slashTokenKey, displayedSlashCommands.length);
   const slashMenuOpen = slashTokenOpen && showCompletionMenu(slashQuery, displayedSlashCommands.length, slashCommandsLoading);
 
   const slashCommandCountLabel = filteredSlashCommands.length === 1
@@ -1129,6 +1154,10 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     const pos = cursor ?? text.length;
     setAtQuery(extractAtQuery(text.slice(0, pos)));
   }, [cwd]);
+
+  const updateSlashCaret = useCallback((text: string, cursor: number | null) => {
+    setSlashCaret(cursor ?? text.length);
+  }, []);
 
   const updateHashQuery = useCallback((text: string, cursor: number | null) => {
     const pos = cursor ?? text.length;
@@ -1327,6 +1356,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     replaceTextareaRange(ta, atQuery.start, replaceEnd, insert.text, insert.cursorOffset);
     // The native input event updates the controlled value. Re-derive using the
     // adjusted caret because quoted directories place it before the last quote.
+    setSlashCaret(newPos);
     setAtQuery(extractAtQuery(ta.value.slice(0, newPos)));
   }, [atQuery]);
 
@@ -1453,6 +1483,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       argumentCompletionSuppressedRef.current = snapshot;
     });
     setValue(textarea.value);
+    setSlashCaret(null);
     setArgumentCompletions([]);
     requestAnimationFrame(() => {
       textarea.focus();
@@ -1466,6 +1497,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     setHistoryActiveIndex(0);
     setAtQuery(null);
     setHashQuery(null);
+    setSlashCaret(null);
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
@@ -1477,14 +1509,28 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   }, []);
 
   const applySlashCommand = useCallback((command: SlashCommandPaletteItem) => {
-    const nextValue = `/${command.name} `;
+    const ta = textareaRef.current;
+    if (!ta) return;
+    // The completion replaces the token before the caret and keeps the text
+    // after it, as pi's TUI applyCompletion does: "... /skill:name args" sent
+    // from a caret at the draft's start expands with the kept text as its
+    // arguments. The menu follows its token, so the caret must still be at
+    // it (collapsed): a moved caret re-derived the token and moved or closed
+    // the menu with it.
+    const caret = ta.selectionStart;
+    if (caret !== ta.selectionEnd) return;
+    const token = extractSlashToken(ta.value, caret);
+    if (!token) return;
+    const insert = `/${command.name} `;
+    const nextValue = ta.value.slice(0, token.start) + insert + ta.value.slice(caret);
+    const nextCaret = token.start + insert.length;
+    valueRef.current = nextValue;
     setValue(nextValue);
+    setSlashCaret(nextCaret);
     closeSlashMenu();
     requestAnimationFrame(() => {
-      const ta = textareaRef.current;
-      if (!ta) return;
       ta.focus();
-      ta.setSelectionRange(nextValue.length, nextValue.length);
+      ta.setSelectionRange(nextCaret, nextCaret);
       autoGrowTextarea(ta);
     });
   }, [closeSlashMenu]);
@@ -1693,9 +1739,10 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     valueRef,
     setValue,
     setHistoryMenuOpen,
+    updateSlashCaret,
     updateAtQuery,
     updateHashQuery,
-  }), [compact, processImageFiles, updateAtQuery, updateHashQuery]);
+  }), [compact, processImageFiles, updateSlashCaret, updateAtQuery, updateHashQuery]);
 
   useEffect(() => {
     if (slashQuery === null) {
@@ -2547,12 +2594,14 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               invalidateArgumentCompletion();
               setValue(e.target.value);
               setHistoryMenuOpen(false);
+              setSlashCaret(e.target.selectionStart ?? null);
               updateAtQuery(e.target.value, e.target.selectionStart);
               updateHashQuery(e.target.value, e.target.selectionStart);
             }}
             onSelect={(e) => {
               const el = e.currentTarget;
               invalidateArgumentCompletion();
+              setSlashCaret(el.selectionStart ?? null);
               updateAtQuery(el.value, el.selectionStart);
               updateHashQuery(el.value, el.selectionStart);
             }}
@@ -2568,6 +2617,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               const el = e.currentTarget;
               setValue(el.value);
               invalidateArgumentCompletion();
+              setSlashCaret(el.selectionStart ?? null);
               updateAtQuery(el.value, el.selectionStart);
               updateHashQuery(el.value, el.selectionStart);
             }}
