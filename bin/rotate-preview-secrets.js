@@ -44,7 +44,21 @@ function freshPreviewSecrets() {
  * @returns {{ ok: boolean, reason?: string, error?: Error }}
  */
 function rotatePreviewSecrets(nextDir) {
-  const manifestPath = path.join(nextDir, PRERENDER_MANIFEST);
+  // Packaged asar archives are read-only (writes fail with ENOTDIR even for
+  // files electron-builder unpacked beside the archive). electron-builder's
+  // asarUnpack puts the manifest in the sibling app.asar.unpacked tree, and
+  // reads through the asar path redirect there transparently, so the rewrite
+  // must land on the unpacked twin, never on the archive itself.
+  let manifestPath = path.join(nextDir, PRERENDER_MANIFEST);
+  if (manifestPath.includes(`${path.sep}app.asar${path.sep}`)) {
+    const unpackedPath = manifestPath.replace(
+      `${path.sep}app.asar${path.sep}`,
+      `${path.sep}app.asar.unpacked${path.sep}`,
+    );
+    if (fs.existsSync(unpackedPath)) {
+      manifestPath = unpackedPath;
+    }
+  }
 
   let manifest;
   try {
@@ -63,8 +77,9 @@ function rotatePreviewSecrets(nextDir) {
   manifest.preview = { ...manifest.preview, ...freshPreviewSecrets() };
 
   // Write to a sibling temp file and rename so a concurrent `next start` never
-  // reads a half-written manifest.
-  const tempPath = path.join(nextDir, `${PRERENDER_MANIFEST}.${process.pid}.tmp`);
+  // reads a half-written manifest. Sits next to the (possibly redirected)
+  // manifest, so the rename never crosses the asar boundary.
+  const tempPath = path.join(path.dirname(manifestPath), `${PRERENDER_MANIFEST}.${process.pid}.tmp`);
   try {
     fs.writeFileSync(tempPath, JSON.stringify(manifest));
     fs.renameSync(tempPath, manifestPath);
