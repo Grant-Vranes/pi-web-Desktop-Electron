@@ -31,8 +31,8 @@ async function writeSession(id, text) {
   ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
 }
 
-async function exported(id) {
-  const response = await GET(new Request(`http://localhost/api/sessions/${id}/export`), { params: Promise.resolve({ id }) });
+async function exported(id, query = "") {
+  const response = await GET(new Request(`http://localhost/api/sessions/${id}/export${query}`), { params: Promise.resolve({ id }) });
   const html = await response.text();
   assert.equal(response.status, 200, html.slice(0, 500));
   const data = html.match(/<script id="session-data"[^>]*>([^<]*)</)[1];
@@ -50,6 +50,22 @@ test("a session is exported without starting a process", async () => {
   await writeSession(long, "x".repeat(5 * 1024 * 1024));
   assert.equal((await exported(long)).entries[0].message.content.length, 5 * 1024 * 1024);
   assert.deepEqual(started, []);
+});
+
+test("format=jsonl hands out the session's own file, re-importable bytes", async () => {
+  const id = "0191a000-0000-7000-8000-000000000003";
+  await writeSession(id, "hello jsonl export");
+  const filePath = join(sessionDir, `2026-12-01T00-00-00-000Z_${id}.jsonl`);
+
+  const response = await GET(
+    new Request(`http://localhost/api/sessions/${id}/export?format=jsonl`),
+    { params: Promise.resolve({ id }) },
+  );
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/octet-stream");
+  assert.match(response.headers.get("content-disposition") ?? "", /attachment; /);
+  assert.match(response.headers.get("content-disposition") ?? "", /filename\*=UTF-8''pi-session-/);
+  assert.equal(await response.text(), await readFile(filePath, "utf8"));
 });
 
 const source = await readFile(new URL("./[id]/export/route.ts", import.meta.url), "utf8");

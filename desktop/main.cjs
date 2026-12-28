@@ -3,6 +3,8 @@ const { app, BrowserWindow, Menu, Tray, nativeImage, shell, clipboard, dialog, i
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { spawn, spawnSync } = require("child_process");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const fs = require("fs");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const net = require("net");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
@@ -423,6 +425,33 @@ function setupIpcHandlers() {
           click: () => {
             shell.showItemInFolder(sessionPath);
             done("revealed");
+          },
+        },
+        {
+          label: "导出会话文件…",
+          click: () => {
+            // The raw .jsonl is the one format an import can turn back into a
+            // session; the HTML export is for reading only.
+            const baseName = name ? `${name.replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 60)}` : id;
+            dialog
+              .showSaveDialog(win, {
+                title: "导出会话",
+                defaultPath: `${baseName}.jsonl`,
+                filters: [{ name: "会话文件", extensions: ["jsonl"] }],
+              })
+              .then(({ canceled, filePath }) => {
+                if (canceled || !filePath) {
+                  done(null);
+                  return;
+                }
+                try {
+                  fs.copyFileSync(sessionPath, filePath);
+                  done("exported");
+                } catch (error) {
+                  dialog.showErrorBox("导出失败", String(error));
+                  done(null);
+                }
+              });
           },
         },
         { type: "separator" },

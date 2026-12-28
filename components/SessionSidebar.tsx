@@ -815,6 +815,30 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
   }, []);
 
+  // 导入留存下来的会话 (.jsonl):上传后服务端落盘到 pi 的会话目录,
+  // 列表刷新后它就像本机新建的一样出现。失败的原因在 toast 里说明。
+  const sessionImportInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingSession, setImportingSession] = useState(false);
+  const handleImportSessionFile = useCallback(async (file: File) => {
+    setImportingSession(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch("/api/sessions/import", { method: "POST", body: form });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null) as { error?: string } | null;
+        showToast(t("sidebar.importFailed", { error: data?.error || `HTTP ${res.status}` }));
+        return;
+      }
+      showToast(t("sidebar.importDone"));
+      await loadSessions(false, true);
+    } catch (error) {
+      showToast(t("sidebar.importFailed", { error: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setImportingSession(false);
+    }
+  }, [loadSessions, showToast, t]);
+
   const initialLoadDone = useRef(false);
   useEffect(() => {
     const isFirst = !initialLoadDone.current;
@@ -2180,6 +2204,25 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           >
             {sessionRefreshDone ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg> : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>}
           </ToolbarIconButton>
+          <ToolbarIconButton
+            onClick={() => sessionImportInputRef.current?.click()}
+            disabled={importingSession}
+            color="var(--text-dim)"
+            title={t("sidebar.importSession")}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v11" /><path d="m7 9 5 5 5-5" /><path d="M4 20h16" /></svg>
+          </ToolbarIconButton>
+          <input
+            ref={sessionImportInputRef}
+            type="file"
+            accept=".jsonl,application/octet-stream"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void handleImportSessionFile(file);
+            }}
+          />
           <ToolbarIconButton
             onClick={() => setSessionSearchOpen((open) => !open)}
             color={sessionSearchOpen ? "var(--accent)" : "var(--text-dim)"}
