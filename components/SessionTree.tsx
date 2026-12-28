@@ -17,7 +17,7 @@ import {
   type RefObject,
 } from "react";
 import type { SessionFamily } from "@/lib/session-family";
-import { splitForkSuffix } from "@/lib/session-fork-name";
+import { sessionDisplayTitle, splitForkSuffix } from "@/lib/session-fork-name";
 import { MAX_PROJECT_NAME_LENGTH, type ProjectMovePosition } from "@/lib/session-ui-state-shared";
 import {
   PINNED_MORE_KEY,
@@ -35,7 +35,6 @@ import type { SessionInfo } from "@/lib/types";
 import { isPlainActivation, sessionDeepLink } from "@/lib/session-links";
 import { SESSION_DRAG_MIME, sessionDragData } from "@/lib/session-drag";
 import { formatRelativeTime, formatShortRelativeTime } from "@/lib/i18n/format";
-import { skillExpansionToCommand } from "@/lib/slash-display";
 import { useGroupDrag, type GroupDragHandlers } from "@/hooks/useGroupDrag";
 import { useI18n } from "@/hooks/useI18n";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
@@ -114,6 +113,14 @@ export interface SessionTreeProps {
   confirmDeleteRootId: string | null;
   /** Row whose menu is open: kept mounted, its ⋯ shown pressed. A group row's key works too. */
   activeMenuRowKey: string | null;
+  /**
+   * Whether the tree is on screen. A closed sidebar's tree still renders (its rows
+   * and scroll are what the next open shows), but its clock stops: no row can read
+   * a relative time nobody sees, and a tick would re-render every mounted row for
+   * it. Coming back ticks once, so the times are current at the first paint.
+   * Defaults to true.
+   */
+  visible?: boolean;
   onSelectFamily(family: SessionFamily): void;
   /** The pointer rests on (`immediate` false) or presses a row: read its session ahead. */
   onPrefetchFamily(family: SessionFamily, immediate: boolean): void;
@@ -143,12 +150,15 @@ export interface SessionTreeProps {
   /** A group's "+": a new session in that project at once, or the folder picker when its folder is gone (focus back to `opener` on Cancel). */
   onGroupNew(project: SidebarProject, opener: HTMLElement): void;
   onGroupMenu(project: SidebarProject, opener: HTMLElement): void;
+  /** A right-click (or the context-menu key) on a group's header. */
+  onGroupContextMenu(project: SidebarProject, event: ReactMouseEvent): void;
   /** An unpinned empty group's "Pin to keep": without sessions, only a pin keeps it listed. */
   onPinEmptyGroup(project: SidebarProject): void;
   /** An archive header's toggle; `all` (Alt+click): every archive group follows this one. */
   onToggleArchiveGroup?(projectKey: string, all: boolean): void;
   /** An archive header's ⋯: Restore all, Delete…. */
   onArchiveGroupMenu?(project: SidebarProject, opener: HTMLElement): void;
+  onArchiveGroupContextMenu?(project: SidebarProject, event: ReactMouseEvent): void;
   onOpenOtherProject(opener: HTMLElement): void;
   onOpenArchive(): void;
   /** Scroll a row into view (and maybe focus it); see SessionTreeReveal. */
@@ -165,15 +175,20 @@ const OVERSCAN_PX = 240;
 const CLOCK_TICK_MS = 60_000;
 const DELETE_TITLE_MAX = 22;
 
+/** Code points of a first message kept as a row's title: a name, not a whole message. */
+const ROW_TITLE_MAX = 50;
+
 /**
  * A session's display title: its stored name, else its first message (an
  * SDK-expanded <skill> block collapsed back to the /skill:name command the
- * user typed, as MessageView shows it), else its id.
+ * user typed, as MessageView shows it), else its id. The rule is
+ * `sessionDisplayTitle()`'s, which the Fork's name starts from; a first message
+ * is cut to ROW_TITLE_MAX code points, never through an emoji.
  */
 export function sessionRowTitle(session: SessionInfo): string {
-  const displayFirstMessage = skillExpansionToCommand(session.firstMessage) ?? session.firstMessage;
-  // 50 code points: a cut through an emoji would end the title with half of it.
-  return session.name || Array.from(displayFirstMessage).slice(0, 50).join("") || session.id.slice(0, 12);
+  if (session.name) return session.name;
+  const title = sessionDisplayTitle(session);
+  return Array.from(title).slice(0, ROW_TITLE_MAX).join("");
 }
 
 function isImeKey(event: ReactKeyboardEvent): boolean {
@@ -197,6 +212,7 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
     confirmDeleteRootId,
     activeMenuRowKey,
     reveal,
+    visible = true,
   } = props;
   const { t } = useI18n();
   // Rows read the handlers at event time, so memoized rows need not re-render
@@ -259,9 +275,13 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
   }, []);
 
   useEffect(() => {
+    if (!visible) return;
+    // Shown again after a while closed: the times read as they were when it was
+    // last drawn, so tick once before the interval takes over.
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), CLOCK_TICK_MS);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [visible]);
 
   // Focus is tracked by row key, so a focused row stays mounted while it is
   // scrolled away (an inline rename, a keyboard user on ⋯).
@@ -983,6 +1003,12 @@ const GroupRowView = memo(function GroupRowView({
       style={rowStyle(top, height)}
       data-row-key={row.key}
       onPointerDown={canDrag ? (event) => drag.onPointerDown(event, project.key) : undefined}
+      onContextMenu={(event) => {
+        // A finger's long press picks the group up. Windows sends its menu event
+        // on the release, when the drag no longer holds it back.
+        if (canDrag && (event.nativeEvent as PointerEvent).pointerType === "touch") event.preventDefault();
+        else handlers.current.onGroupContextMenu(project, event);
+      }}
     >
       <button
         type="button"
@@ -1010,7 +1036,7 @@ const GroupRowView = memo(function GroupRowView({
             handlers.current.onGroupNew(project, event.currentTarget);
           }}
         >
-          <PlusIcon size={13} />
+          <PlusIcon size={16} />
         </button>
         <button
           type="button"
@@ -1197,7 +1223,12 @@ const ArchiveGroupRowView = memo(function ArchiveGroupRowView({
     menuOpen ? "is-active" : "",
   ].filter(Boolean).join(" ");
   return (
-    <div className={className} style={rowStyle(top, height)} data-row-key={row.key}>
+    <div
+      className={className}
+      style={rowStyle(top, height)}
+      data-row-key={row.key}
+      onContextMenu={(event) => handlers.current.onArchiveGroupContextMenu?.(project, event)}
+    >
       <button
         type="button"
         className="session-tree-group-toggle"

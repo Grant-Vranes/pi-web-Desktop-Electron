@@ -4,14 +4,14 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
-import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import vs from "react-syntax-highlighter/dist/esm/styles/prism/vs";
+import vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus";
+import { useBackToClose } from "@/hooks/useBackToClose";
 import { useTheme } from "@/hooks/useTheme";
+import { useFoldInPlace } from "@/hooks/useFoldInPlace";
 import { useI18n } from "@/hooks/useI18n";
-import { usePrismLanguage } from "@/hooks/usePrismLanguages";
+import { useHighlightTurn } from "@/hooks/usePrismLanguages";
 import { copyText } from "@/lib/clipboard";
-import { takeHighlightBudget, waitForHighlight } from "@/lib/highlight-queue";
-import { prismLanguageReady } from "@/lib/prism-languages";
 
 interface MermaidBlockProps {
   code: string;
@@ -42,47 +42,136 @@ type RenderState =
   | { key: string; status: "error" }
   | { key: string; status: "ready"; svg: string };
 
+type MermaidApi = {
+  initialize(config: {
+    startOnLoad: boolean;
+    securityLevel: "strict";
+    suppressErrorRendering: boolean;
+    theme: "dark" | "default";
+  }): void;
+  parse(code: string, options: { suppressErrors: boolean }): Promise<unknown>;
+  render(id: string, code: string): Promise<{ svg: string }>;
+};
+
+const MERMAID_SVG_CACHE_LIMIT = 64;
+const mermaidSvgCache = new Map<string, string>();
+const mermaidInFlight = new Map<string, Promise<string>>();
+let mermaidRenderQueue: Promise<unknown> = Promise.resolve();
+
+async function loadMermaid(): Promise<MermaidApi> {
+  const { default: mermaid } = await import("mermaid");
+  return mermaid as unknown as MermaidApi;
+}
+
+/** Key for a Mermaid diagram's rendered SVG: theme plus source. */
+export function mermaidSvgCacheKey(isDark: boolean, code: string): string {
+  return `${isDark ? "dark" : "light"}\n${code}`;
+}
+
+export function getCachedMermaidSvg(key: string): string | undefined {
+  return mermaidSvgCache.get(key);
+}
+
+export function cacheMermaidSvg(key: string, svg: string): void {
+  if (mermaidSvgCache.has(key)) mermaidSvgCache.delete(key);
+  mermaidSvgCache.set(key, svg);
+  if (mermaidSvgCache.size > MERMAID_SVG_CACHE_LIMIT) {
+    const oldest = mermaidSvgCache.keys().next().value;
+    if (oldest !== undefined) mermaidSvgCache.delete(oldest);
+  }
+}
+
+export function clearMermaidSvgCache(): void {
+  mermaidSvgCache.clear();
+  mermaidInFlight.clear();
+  mermaidRenderQueue = Promise.resolve();
+}
+
+/**
+ * Render a Mermaid diagram to SVG, reusing a cached SVG or an in-flight render
+ * for the same theme + source. Initialize, parse and render are serialized on a
+ * single queue because mermaid.initialize mutates shared theme configuration.
+ */
+export function renderMermaidSvg(code: string, isDark: boolean, getMermaid: () => Promise<MermaidApi> = loadMermaid): Promise<string> {
+  const key = mermaidSvgCacheKey(isDark, code);
+  const cached = mermaidSvgCache.get(key);
+  if (cached !== undefined) {
+    cacheMermaidSvg(key, cached);
+    return Promise.resolve(cached);
+  }
+  const pending = mermaidInFlight.get(key);
+  if (pending) return pending;
+
+  const run = mermaidRenderQueue.then(async () => {
+    const mermaid = await getMermaid();
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      suppressErrorRendering: true,
+      theme: isDark ? "dark" : "default",
+    });
+
+    const parsed = await mermaid.parse(code, { suppressErrors: true });
+    if (!parsed) throw new Error("Invalid Mermaid diagram");
+
+    const id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? `mermaid-${crypto.randomUUID()}`
+        : `mermaid-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const result = await mermaid.render(id, code);
+    cacheMermaidSvg(key, result.svg);
+    return result.svg;
+  });
+
+  mermaidRenderQueue = run.then(() => undefined, () => undefined);
+
+  const tracked = run.finally(() => {
+    if (mermaidInFlight.get(key) === tracked) {
+      mermaidInFlight.delete(key);
+    }
+  });
+  mermaidInFlight.set(key, tracked);
+  return tracked;
+}
+
 export function MermaidBlock({ code, isStreaming, defaultPreview = false }: MermaidBlockProps) {
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [showPreview, setShowPreview] = useState(defaultPreview);
-  const [renderState, setRenderState] = useState<RenderState | null>(null);
+  const currentKey = mermaidSvgCacheKey(isDark, code);
+  const previewVisible = showPreview && !isStreaming;
+  const cachedSvg = previewVisible ? mermaidSvgCache.get(currentKey) : undefined;
+  const [renderState, setRenderState] = useState<RenderState | null>(() =>
+    cachedSvg !== undefined ? { key: currentKey, status: "ready", svg: cachedSvg } : null,
+  );
   const [zoomOpen, setZoomOpen] = useState(false);
   const previewRef = useRef<HTMLButtonElement>(null);
-  const currentKey = `${isDark ? "dark" : "light"}\n${code}`;
-  const previewVisible = showPreview && !isStreaming;
 
   useEffect(() => {
     if (!previewVisible) return;
 
+    const hit = mermaidSvgCache.get(currentKey);
+    if (hit !== undefined) {
+      cacheMermaidSvg(currentKey, hit);
+      setRenderState((previous) =>
+        previous?.key === currentKey && previous.status === "ready" && previous.svg === hit
+          ? previous
+          : { key: currentKey, status: "ready", svg: hit },
+      );
+      return;
+    }
+
     let cancelled = false;
     setRenderState({ key: currentKey, status: "loading" });
 
-    const render = async () => {
-      const { default: mermaid } = await import("mermaid");
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        suppressErrorRendering: true,
-        theme: isDark ? "dark" : "default",
-      });
-
-      const parsed = await mermaid.parse(code, { suppressErrors: true });
-      if (!parsed) throw new Error("Invalid Mermaid diagram");
-
-      const id =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? `mermaid-${crypto.randomUUID()}`
-          : `mermaid-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const result = await mermaid.render(id, code);
-      if (!cancelled) {
-        setRenderState({ key: currentKey, status: "ready", svg: result.svg });
-      }
-    };
-
-    render().catch(() => {
-      if (!cancelled) setRenderState({ key: currentKey, status: "error" });
-    });
+    renderMermaidSvg(code, isDark).then(
+      (svg) => {
+        if (!cancelled) setRenderState({ key: currentKey, status: "ready", svg });
+      },
+      () => {
+        if (!cancelled) setRenderState({ key: currentKey, status: "error" });
+      },
+    );
 
     return () => {
       cancelled = true;
@@ -102,11 +191,9 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
     return <CodeBlock code={code} lang="mermaid" headerAction={previewButton} isStreaming={isStreaming} />;
   }
 
-  const body = renderState?.key === currentKey && renderState.status === "error" ? (
-      <div className="mermaid-block mermaid-block-error">{t("i18n.invalidMermaid")}</div>
-    ) : renderState?.key !== currentKey || renderState.status !== "ready" ? (
-      <div className="mermaid-block mermaid-block-loading" aria-label={t("i18n.renderingMermaid")} />
-    ) : (
+  const readySvg =
+    cachedSvg ?? (renderState?.key === currentKey && renderState.status === "ready" ? renderState.svg : undefined);
+  const body = readySvg !== undefined ? (
       <>
         {!zoomOpen && (
           <button
@@ -116,15 +203,19 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
             title={t("i18n.openMermaidViewer")}
             aria-label={t("i18n.openMermaidViewer")}
             onClick={() => setZoomOpen(true)}
-            dangerouslySetInnerHTML={{ __html: renderState.svg }}
+            dangerouslySetInnerHTML={{ __html: readySvg }}
           />
         )}
         {zoomOpen && (
           <DiagramZoomDialog title={t("i18n.mermaidDiagram")} label={t("i18n.mermaidViewer")} onClose={() => setZoomOpen(false)}>
-            <div dangerouslySetInnerHTML={{ __html: renderState.svg }} />
+            <div dangerouslySetInnerHTML={{ __html: readySvg }} />
           </DiagramZoomDialog>
         )}
       </>
+    ) : renderState?.key === currentKey && renderState.status === "error" ? (
+      <div className="mermaid-block mermaid-block-error">{t("i18n.invalidMermaid")}</div>
+    ) : (
+      <div className="mermaid-block mermaid-block-loading" aria-label={t("i18n.renderingMermaid")} />
     );
 
   return (
@@ -132,7 +223,7 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false }: Merm
       lang="mermaid"
       actions={
         <>
-          {renderState?.key === currentKey && renderState.status === "ready" && (
+          {readySvg !== undefined && (
             <SvgDownloadButton
               onClick={() => {
                 const svg = previewRef.current?.querySelector("svg");
@@ -212,6 +303,7 @@ export function DiagramZoomDialog({ title, label, onClose, children }: {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [zoom, setZoom] = useState(1);
+  useBackToClose(true, onClose);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -400,7 +492,7 @@ function StreamingCodeChunks({ code }: { code: string }) {
 }
 
 /**
- * Syntax-highlighted code block with copy button.
+ * Syntax-highlighted code block with copy button, folded to its header by its language.
  * Used as the "source" view for mermaid blocks and for all non-mermaid code fences.
  *
  * Memoized: parent markdown re-renders (e.g. streaming updates elsewhere in
@@ -417,17 +509,13 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  // Folding waits for the reply to end: its blocks mount anew then, and one folded
+  // before would open again under the reader.
+  const [open, setOpen] = useState(true);
+  const { ref: headerRef, holdPlace } = useFoldInPlace<HTMLDivElement>(open);
   // The block's language loads as it mounts, streaming or not, so a streamed
   // reply usually finds it ready when it ends.
-  const languageReady = usePrismLanguage(lang);
-  const [highlighted, setHighlighted] = useState(
-    () => !isStreaming && prismLanguageReady(lang) && takeHighlightBudget(code.length),
-  );
-
-  useEffect(() => {
-    if (isStreaming || highlighted || !languageReady) return;
-    return waitForHighlight(() => setHighlighted(true));
-  }, [isStreaming, highlighted, languageReady]);
+  const highlighted = useHighlightTurn(lang, code.length, !isStreaming);
 
   const copy = () => {
     // A refused copy is silent: no "Copied", and the rejection is handled
@@ -440,8 +528,24 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
 
   return (
     <div className="markdown-code-block" dir="ltr">
-      <div className="markdown-code-header">
-        <span className="markdown-code-lang">{lang || "text"}</span>
+      <div ref={headerRef} className={`markdown-code-header${open ? "" : " is-folded"}`}>
+        {isStreaming ? <span className="markdown-code-lang">{lang || "text"}</span> : (
+          <button
+            type="button"
+            className="markdown-code-lang markdown-code-fold"
+            aria-expanded={open}
+            title={t(open ? "i18n.collapse" : "i18n.expand")}
+            onClick={() => {
+              if (open) holdPlace();
+              setOpen(!open);
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="4 2.5 7.5 6 4 9.5" />
+            </svg>
+            {lang || "text"}
+          </button>
+        )}
         <div className="markdown-code-actions">
           {headerAction}
           <button
@@ -452,7 +556,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
           </button>
         </div>
       </div>
-      {isStreaming ? (
+      {!open ? null : isStreaming ? (
         <pre
           style={{
             margin: 0,

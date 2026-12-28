@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
 
 function normalizeHostname(value: string): string {
   const unbracketed = value.startsWith("[") && value.endsWith("]")
@@ -149,11 +150,17 @@ function isProxyRewrittenSameOrigin(request: Request, origin: string): boolean {
   return originAuthority !== null && originAuthority === normalizeAuthority(host);
 }
 
-/** Reject browser cross-site API requests while preserving non-browser clients. */
+/**
+ * Reject cross-origin browser API requests while preserving non-browser clients.
+ * Fetch Metadata reports sibling ports (e.g. another local server on localhost)
+ * and sibling subdomains as `same-site`, and browsers omit `Origin` on `GET`,
+ * so only `same-origin` and direct-navigation `none` are accepted when
+ * `Sec-Fetch-Site` is present.
+ */
 export function isApiRequestOriginAllowed(request: Request): boolean {
   const origin = request.headers.get("origin");
   const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite === "cross-site") return false;
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return false;
   if (!origin) return true;
 
   const requestOrigin = getRequestOrigin(request);
@@ -164,6 +171,22 @@ export function isApiRequestOriginAllowed(request: Request): boolean {
 
 export function shouldCheckApiRequestOrigin(request: Request): boolean {
   return request.headers.has("origin") || request.headers.has("sec-fetch-site");
+}
+
+/**
+ * A read of the HTML preview route (`lib/html-preview.ts`). The previewed page
+ * runs in an opaque origin, so its own CSS, scripts and fetches arrive
+ * cross-site, with `Origin: null` and without Pi Web's cookie: the route's
+ * token authorizes them instead, and every answer carries its own sandbox
+ * policy, so nothing it serves runs in the Pi Web origin.
+ */
+export function isHtmlPreviewRequest(request: Request): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  try {
+    return new URL(request.url).pathname.startsWith(HTML_PREVIEW_PATH_PREFIX);
+  } catch {
+    return false;
+  }
 }
 
 export function isApiRequestAllowed(

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type RefObject } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { stripAnsi } from "@/lib/ansi";
 import { isBlockingExtensionUiRequest } from "@/lib/browser-notifications";
@@ -101,9 +101,6 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
           request.widgetPlacement,
         ));
         break;
-      case "setTitle":
-        if (request.title) document.title = stripAnsi(request.title);
-        break;
       case "set_editor_text":
         // pi's editor setText(): the draft is replaced (an empty text clears it).
         chatInputRef?.current?.setText(stripAnsi(request.text));
@@ -121,16 +118,31 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
     setExtensionDialogs((queue) => removeExtensionUiRequest(queue, id));
   }, []);
 
+  // The columns this page's footer last reported. A new runtime (an idle shutdown, a server
+  // restart) draws its footer at 92 again, and the footer bar, still mounted, has no new size to
+  // report: the stream's `connected` sends them again.
+  const footerColumnsRef = useRef<number | null>(null);
+  const sendFooterColumns = useCallback(async (columns: number) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "extension_footer_resize", columns });
+    } catch (e) {
+      console.error("Failed to send extension footer size:", e);
+    }
+  }, [sessionIdRef]);
+
   /** The event stream (re)connected; `pendingIds` are the requests the server still holds. */
   const extensionUiConnected = useCallback((pendingIds: readonly string[] | undefined) => {
     setWebCardsRevision((revision) => revision + 1);
+    if (footerColumnsRef.current !== null) void sendFooterColumns(footerColumnsRef.current);
     if (pendingIds) {
       // The server replays what it still holds right after this event.
       const pending = new Set(pendingIds);
       setExtensionDialogs((queue) => retainExtensionUiRequests(queue, pending));
       setExtensionCustomUis((queue) => retainExtensionUiRequests(queue, pending));
     }
-  }, []);
+  }, [sendFooterColumns]);
 
   /** The session's runtime was replaced: its requests will never close here. */
   const dropExtensionUiRequests = useCallback(() => {
@@ -160,6 +172,23 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
       console.error("Failed to send extension custom UI input:", e);
     }
   }, [sessionIdRef]);
+
+  // The panel's width in terminal cells: the component renders again to fit it.
+  const resizeExtensionCustomUi = useCallback(async (requestId: string, columns: number) => {
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "extension_ui_resize", id: requestId, columns });
+    } catch (e) {
+      console.error("Failed to send extension custom UI size:", e);
+    }
+  }, [sessionIdRef]);
+
+  // The custom footer's width in terminal cells: the footer renders again to fit it.
+  const resizeExtensionFooter = useCallback(async (columns: number) => {
+    footerColumnsRef.current = columns;
+    await sendFooterColumns(columns);
+  }, [sendFooterColumns]);
 
   // A web card's `done(value)` or `cancel()` (ADR 0008): the server settles the claimed request.
   const answerWebCard = useCallback(async (requestId: string, value: unknown) => {
@@ -214,6 +243,8 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
   return {
     /** Dialogs and custom UIs open in the page: while any is, the session's stream stays. */
     openExtensionUiCount: extensionDialogs.length + extensionCustomUis.length,
+    /** Something was asked: a dialog, or the panel or web card a run opened and waits for. */
+    awaitsAnswer: extensionDialogs.length > 0 || extensionCustomUis.some((request) => !request.besideRun),
     extensionDialog,
     waitingExtensionDialogCount,
     waitingCustomUis,
@@ -231,6 +262,8 @@ export function useExtensionUi({ sessionIdRef, addNotice, onAttentionNeeded, cha
     dropExtensionUiRequests,
     applyExtensionDisplays,
     sendExtensionCustomInput,
+    resizeExtensionCustomUi,
+    resizeExtensionFooter,
     answerWebCard,
     messageWebCard,
     fallBackWebCard,

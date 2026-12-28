@@ -15,16 +15,34 @@ export const FORK_NAME_BASE_MAX = 40;
 const FORK_SUFFIX_RE = / · [0-9a-f]{4}$/;
 
 /**
- * A session's title as its sidebar row shows it (sessionRowTitle() in
- * components/SessionTree.tsx, which renders it cut to 50 UTF-16 units): its
- * stored name, else its first user message with an SDK skill expansion shown
- * as the /skill:name command, else its id. `name` and `firstMessage` are the
- * session list's own (scanSessionFileInfo()).
+ * A session's title: its stored name, else its first user message with an SDK
+ * skill expansion shown as the /skill:name command, else its id. `name` and
+ * `firstMessage` are the session list's own (scanSessionFileInfo()). The sidebar
+ * row and the top bar cut it to 50 code points (sessionRowTitle() in
+ * components/SessionTree.tsx calls this), the Fork's name to 40 with an ellipsis.
  */
 export function sessionDisplayTitle(session: { id: string; name?: string; firstMessage: string }): string {
   return session.name
     || (skillExpansionToCommand(session.firstMessage) ?? session.firstMessage)
     || session.id.slice(0, 12);
+}
+
+/** Code points of a notification's title: as many as the sidebar row shows. */
+const NOTIFICATION_TITLE_MAX = 50;
+
+/** The session list's first message for a session with no user text (scanSessionFileInfo()). */
+const NO_USER_TEXT = "(no messages)";
+
+/**
+ * A completion or waiting notification's title: `sessionDisplayTitle()` on one line, cut to
+ * NOTIFICATION_TITLE_MAX code points, so several sessions' notifications can be told apart as
+ * their rows are. Undefined with neither a name nor a first message with text: an id names
+ * nothing on a lock screen, and the caller's generic title stands.
+ */
+export function sessionNotificationTitle(session: { name?: string; firstMessage?: string }): string | undefined {
+  const firstMessage = session.firstMessage === NO_USER_TEXT ? "" : session.firstMessage ?? "";
+  const title = (session.name || (skillExpansionToCommand(firstMessage) ?? firstMessage)).replace(/\s+/g, " ").trim();
+  return title ? shortenToCodePoints(title, NOTIFICATION_TITLE_MAX) : undefined;
 }
 
 /** `text` cut to at most `max` code points, the last an ellipsis; a surrogate pair is never split. */

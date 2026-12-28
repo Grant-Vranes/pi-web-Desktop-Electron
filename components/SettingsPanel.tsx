@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBackToClose } from "@/hooks/useBackToClose";
+import { dropPageEntries } from "@/lib/back-entries";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTheme } from "@/hooks/useTheme";
@@ -24,6 +26,7 @@ import { NOTICE_SETTING_KEYS, type NoticeSettingKey, type NoticeSettings } from 
 import {
   setLastSettingsSection,
   settingsSectionRequiresProject,
+  type ModelsSettingsTarget,
   type SettingsSection,
 } from "@/lib/settings-navigation";
 import { focusModalPanel, listenForPanelEscape } from "@/lib/stacked-dialog";
@@ -33,6 +36,7 @@ import {
 } from "@/lib/thinking-expansion-preference";
 import { ModelsConfig } from "./ModelsConfig";
 import { setupPushSubscription } from "@/lib/push-client";
+import { setNotificationPreference, useNotificationPreferences } from "@/hooks/useNotificationPreferences";
 import { SkillsConfig } from "./SkillsConfig";
 import { AgentsConfig } from "./AgentsConfig";
 import { PluginsConfig } from "./PluginsConfig";
@@ -48,6 +52,8 @@ interface Props {
   cwd: string | null;
   sessionId: string | null;
   initialSection: SettingsSection;
+  /** The pane Settings › Models opens on, when `initialSection` is "models". */
+  modelsTarget?: ModelsSettingsTarget | null;
   /** A phone opens on the list of sections instead of `initialSection` (the plain Settings button). */
   openAtHome?: boolean;
   onClose: () => void;
@@ -73,6 +79,10 @@ const QUEUE_MODES = [
   ["one-at-a-time", "settings.queueModeOneAtATime"],
   ["all", "settings.queueModeAll"],
 ] as const;
+const NOTIFICATION_KIND_SWITCHES = [
+  ["turnComplete", "settings.notifyTurnComplete"],
+  ["needsInput", "settings.notifyNeedsInput"],
+] as const;
 
 function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, onQuoteSelectionChange }: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange">) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
@@ -92,6 +102,7 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const [queueModes, setQueueModes] = useState<QueueModes | null>(null);
   const [queueModesSaving, setQueueModesSaving] = useState(false);
   const [queueModesError, setQueueModesError] = useState<string | null>(null);
+  const notificationPreferences = useNotificationPreferences();
   const [pushRegistering, setPushRegistering] = useState(false);
   const [pushStatus, setPushStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
   const [webAuthEnabled, setWebAuthEnabled] = useState(false);
@@ -254,7 +265,7 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
         ? await Notification.requestPermission()
         : Notification.permission;
       if (permission !== "granted") throw new Error("unsupported or not permitted");
-      const ok = await setupPushSubscription(locale);
+      const ok = await setupPushSubscription(locale, notificationPreferences);
       if (!ok) throw new Error("unsupported or not permitted");
       setPushStatus({ kind: "ok", message: t("settings.pushRegistered") });
     } catch (cause) {
@@ -550,13 +561,41 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
       </section>
 
       <section className="settings-general-section">
-        <h3 className="settings-general-heading">{t("settings.pushPermission")}</h3>
+        <h3 className="settings-general-heading">{t("settings.notifications")}</h3>
+        {/* AppShell follows these: it re-sends the push subscription or removes it (#2165). */}
+        <div className="settings-chat-options">
+          <div className="settings-chat-option settings-chat-switch-option">
+            <span>{t("settings.browserNotifications")}</span>
+            <ConfigSwitch
+              checked={notificationPreferences.enabled}
+              label={t("settings.browserNotifications")}
+              onChange={(on) => {
+                setPushStatus(null);
+                setNotificationPreference("enabled", on);
+              }}
+            />
+          </div>
+          {NOTIFICATION_KIND_SWITCHES.map(([kind, label]) => (
+            <div
+              key={kind}
+              className={`settings-chat-option settings-chat-switch-option is-nested${notificationPreferences.enabled ? "" : " is-disabled"}`}
+            >
+              <span>{t(label)}</span>
+              <ConfigSwitch
+                checked={notificationPreferences[kind]}
+                disabled={!notificationPreferences.enabled}
+                label={t(label)}
+                onChange={(on) => setNotificationPreference(kind, on)}
+              />
+            </div>
+          ))}
+        </div>
         <div className="settings-shell-option">
           <span>{t("settings.pushPermissionDescription")}</span>
           <button
             type="button"
             className="config-button config-button-small config-button-secondary"
-            disabled={pushRegistering}
+            disabled={pushRegistering || !notificationPreferences.enabled}
             onClick={() => void registerPush()}
           >
             {pushRegistering ? t("settings.pushRegisterLoading") : t("settings.pushRegister")}
@@ -690,7 +729,7 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
   const dropHistory = useCallback(() => {
     const pushed = pushedRef.current;
     pushedRef.current = 0;
-    if (pushed > 0) window.history.go(-pushed);
+    if (pushed > 0) dropPageEntries(pushed);
   }, []);
 
   return { level, levelRef, enter, goUp, dropHistory };
@@ -700,6 +739,7 @@ export function SettingsPanel({
   cwd,
   sessionId,
   initialSection,
+  modelsTarget = null,
   openAtHome = false,
   onClose: closeSettings,
   onSessionReloaded,
@@ -750,6 +790,12 @@ export function SettingsPanel({
     dropHistory();
     closeSettings();
   }, [closeSettings, dropHistory, t]);
+  // The system Back: up a level, as the header's Back, then out of Settings.
+  // Held at every level, so the entries under Settings' own ones stay put.
+  useBackToClose(isPhone, () => {
+    if (phone.level === "home") onClose();
+    else goUpPhoneLevel();
+  });
   const sectionLabel = sections.find((item) => item.id === section)?.label ?? t("settings.title");
   // Named by the detail's active row (ConfigSidebarItem); none until one reports.
   const [detailTitle, setDetailTitle] = useState<string | null>(null);
@@ -909,7 +955,7 @@ export function SettingsPanel({
           )}
           <ConfigDetailNavigationContext.Provider value={detailNavigation}>
           {sectionHost("general", <GeneralSettings sessionId={sessionId} onSessionReloaded={onSessionReloaded} quoteSelectionEnabled={quoteSelectionEnabled} onQuoteSelectionChange={onQuoteSelectionChange} />)}
-          {sectionHost("models", <ModelsConfig embedded cwd={cwd} onClose={onClose} onDirtyChange={reportModelsDirty} />)}
+          {sectionHost("models", <ModelsConfig embedded cwd={cwd} onClose={onClose} onDirtyChange={reportModelsDirty} initialTarget={initialSection === "models" ? modelsTarget : null} />)}
           {/* Visited sections stay mounted, so the ones whose answer depends on trust take the page's
               status and load again in place when trusting from Settings › MCP changes it. */}
           {cwd && sectionHost("skills", <SkillsConfig embedded key={cwd} cwd={cwd} trust={projectTrust} onClose={onClose} />)}

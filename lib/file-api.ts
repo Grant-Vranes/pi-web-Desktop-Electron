@@ -1,7 +1,7 @@
 import { encodeFilePathForApi } from "./file-paths";
 import { pageId } from "./page-debug";
 
-export type FileApiRequestType = "read" | "download" | "meta" | "preview" | "watch" | "write";
+export type FileApiRequestType = "read" | "download" | "meta" | "preview" | "watch" | "write" | "html-preview";
 
 export function getFileApiUrl(
   filePath: string,

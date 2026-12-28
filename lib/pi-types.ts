@@ -41,6 +41,14 @@ export interface ToolInfo {
   sourceInfo?: unknown;
 }
 
+/** pi's `navigateTree()` options: a branch summary's prompt and the label it is filed under. */
+export interface NavigateTreeOptions {
+  summarize?: boolean;
+  customInstructions?: string;
+  replaceInstructions?: boolean;
+  label?: string;
+}
+
 export interface NavigateTreeResult {
   editorText?: string;
   cancelled: boolean;
@@ -102,6 +110,7 @@ interface ExtensionRunnerLike {
   emit?(event:
     | { type: "session_shutdown"; reason: "quit" }
     | { type: "session_before_fork"; entryId: string; position: "before" | "at" }
+    | { type: "session_before_switch"; reason: "new" | "resume"; targetSessionFile?: string }
   ): Promise<unknown>;
   hasHandlers?(eventType: string): boolean;
   /** pi's `user_bash` hook: an extension may run a `!` command itself (`result`) or say how (`operations`). */
@@ -231,7 +240,7 @@ export interface AgentSessionLike {
   /** An auto-retry waiting out its backoff; optional because test sessions leave it out. */
   readonly isRetrying?: boolean;
   setModel(model: ModelLike): Promise<void>;
-  navigateTree(targetId: string, options?: { summarize?: boolean }): Promise<NavigateTreeResult>;
+  navigateTree(targetId: string, options?: NavigateTreeOptions): Promise<NavigateTreeResult>;
   setThinkingLevel(level: string): void;
   compact(customInstructions?: string): Promise<unknown>;
   setSessionName(name: string): void;
@@ -250,4 +259,6 @@ export interface AgentSessionLike {
   setActiveToolsByName(names: string[]): void;
   abortCompaction(): void;
   getContextUsage(): ContextUsage | undefined;
+  /** Rebuilds the agent's messages from the session file; after a `ctx.newSession()` setup wrote to it. */
+  refreshContext?(): void;
 }

@@ -5,8 +5,8 @@ import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMem
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
-import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import vs from "react-syntax-highlighter/dist/esm/styles/prism/vs";
+import vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus";
 import CodeMirror, { type ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { EditorView, Decoration, keymap, lineNumbers, highlightSpecialChars, drawSelection, gutter, GutterMarker } from "@codemirror/view";
 import { EditorState, RangeSet, RangeSetBuilder, type Extension } from "@codemirror/state";
@@ -31,11 +31,34 @@ import {
 import { getFileDirectory, getFileName, getRelativeFilePath } from "@/lib/file-paths";
 import { fileVersion, fileVersionChanged } from "@/lib/file-version";
 import { injectSandboxedHtmlPolyfill } from "@/lib/html-sandbox-polyfill";
+import { HTML_PREVIEW_SANDBOX } from "@/lib/html-preview-sandbox";
+import {
+  parsePickedLines,
+  PICK_CANCEL,
+  PICK_DONE,
+  PICK_HELLO,
+  PICK_READY,
+  PICK_SET,
+  pickedMentionPath,
+} from "@/lib/html-preview-pick-client";
 import { HIDDEN_PAGE_GRACE_MS, usePageHiddenFor } from "@/hooks/usePageHidden";
 import { trackEventSource } from "@/lib/page-debug";
 import { useFileWatch, useWatchRecovery } from "@/hooks/useFileWatch";
 import { resolveLocalFileHref, resolveLocalFileLink, shouldOpenLocalFileInApp, type FileLineRange, type FileLinkTarget } from "@/lib/file-links";
 import { splitMarkdownMetadata } from "@/lib/frontmatter";
+import { isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
+import { CodeBlock, MermaidBlock } from "./MermaidBlock";
+import { PlantUmlBlock } from "./PlantUmlBlock";
+import { isPlantUmlLang } from "@/lib/plantuml";
+import { DelimitedTable } from "./DelimitedTable";
+import { FrontmatterCard } from "./FrontmatterCard";
+import { HighlightedText } from "./HighlightedText";
+import { MentionIcon } from "./SidebarIcons";
+import { QuoteSelectionPopover, type QuoteSelectionPopoverProps } from "./QuoteSelectionPopover";
+import { diffGapLabel, isOneSidedPatch, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffCellType, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
+import type { GitFileDiffResponse } from "@/lib/git-types";
+import { useI18n } from "@/hooks/useI18n";
+import { useLazyMarkdownPlugins } from "@/hooks/useLazyMarkdownPlugins";
 import {
   FILE_CODE_STYLE,
   FILE_LINE_NUMBER_STYLE,
@@ -45,18 +68,8 @@ import {
   fileSourceView,
   sourceLineClassName,
 } from "@/lib/file-viewer-source";
-import { isExternalMarkdownHref, jumpToMarkdownFragment, markdownAppUrlTransform, markdownPreviewRehypePlugins, markdownPreviewRemarkPlugins, markdownUrlTransform, normalizeDisplayMath } from "@/lib/markdown";
-import { CodeBlock, MermaidBlock } from "./MermaidBlock";
-import { PlantUmlBlock } from "./PlantUmlBlock";
-import { isPlantUmlLang } from "@/lib/plantuml";
-import { DelimitedTable } from "./DelimitedTable";
-import { FrontmatterCard } from "./FrontmatterCard";
-import { MentionIcon } from "./SidebarIcons";
-import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffCellType, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
 import { getFileApiUrl } from "@/lib/file-api";
 import { findMatches, replaceAll, replaceOne } from "@/lib/file-search";
-import type { GitFileDiffResponse } from "@/lib/git-types";
-import { useI18n } from "@/hooks/useI18n";
 import {
   resolveInitialBaseMtimeMs,
   resolveInitialDraft,
@@ -93,8 +106,10 @@ interface Props {
   sourceSessionId?: string | null;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
-  /** Insert this file's relative path into the chat input (@ mention). */
+  /** Insert this file's relative path into the chat input (a mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
+  /** Quote text selected in the Markdown preview; absent while the setting is off or the tab is not shown. */
+  quoteActions?: Omit<QuoteSelectionPopoverProps, "rootRef" | "filePath">;
   gitRefreshKey?: number;
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
@@ -387,64 +402,6 @@ function diffLines(patch: string): Array<DiffLine | DiffGap> {
   return files.flatMap(unifiedDiffLines);
 }
 
-// Renders one diff line's text through the same Prism pipeline the source view
-// uses. The red/green row background, gutter and +/- marker are drawn by the
-// row itself; this only colors the code tokens, with no <pre> wrapper so the
-// inline flow layout stays intact. The theme's <pre> rules (vs draws a border,
-// both set `white-space: pre` and their own font) would land on the wrapper
-// span: they are reset so the row keeps its 20.8px line box. The code span's
-// `white-space` is the highlighter's own (`wrapLongLines`), so the wrap toggle
-// reaches it as a prop. Memoized: a render of the view for any other reason
-// reuses each line's tokens instead of running Prism on every line again.
-const DiffLineCode = memo(function DiffLineCode({
-  text,
-  language,
-  prismReady,
-  isDark,
-  wrapLines,
-}: {
-  text: string;
-  language: string;
-  prismReady: boolean;
-  isDark: boolean;
-  wrapLines: boolean;
-}) {
-  if (!prismReady || language === "text" || !text) {
-    return <>{text || "\u00a0"}</>;
-  }
-  return (
-    <SyntaxHighlighter
-      language={language}
-      style={isDark ? fileViewerDarkTheme : vs}
-      showLineNumbers={false}
-      wrapLongLines={wrapLines}
-      PreTag="span"
-      CodeTag="span"
-      customStyle={{
-        margin: 0,
-        padding: 0,
-        border: 0,
-        backgroundColor: "transparent",
-        display: "inline",
-        overflow: "visible",
-        fontFamily: "inherit",
-        fontSize: "inherit",
-        lineHeight: "inherit",
-        whiteSpace: "inherit",
-        overflowWrap: "inherit",
-      }}
-      codeTagProps={{
-        style: {
-          fontFamily: "var(--font-mono)",
-          fontWeight: "var(--font-mono-weight)",
-        },
-      }}
-    >
-      {text}
-    </SyntaxHighlighter>
-  );
-});
-
 /** Two code columns side by side, or one column; the chat's patch cards take the same two. */
 type DiffLayout = "split" | "stacked";
 
@@ -665,7 +622,7 @@ export function DiffView({
               >
                 {highlight
                   ? (
-                    <DiffLineCode
+                    <HighlightedText
                       text={line.text || ""}
                       language={language}
                       prismReady={prismReady}
@@ -753,7 +710,7 @@ export function SplitDiffView({
         }}
       >
         {highlight && cell.type !== "empty"
-          ? <DiffLineCode text={cell.text} language={language} prismReady={prismReady} isDark={isDark} wrapLines />
+          ? <HighlightedText text={cell.text} language={language} prismReady={prismReady} isDark={isDark} wrapLines />
           : (cell.text || " ")}
       </span>
     </div>
@@ -1132,6 +1089,7 @@ export function FileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
+  quoteActions,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1191,6 +1149,7 @@ export function FileViewer({
       onOpenFile={onOpenFile}
       onMentionLines={onMentionLines}
       onAtMention={onAtMention}
+      quoteActions={quoteActions}
       gitRefreshKey={gitRefreshKey}
       initialDisplayMode={initialDisplayMode}
       initialState={initialState}
@@ -1267,6 +1226,7 @@ function TextFileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
+  quoteActions,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1300,13 +1260,14 @@ function TextFileViewer({
   const shownVersionRef = useRef<string | null>(null);
   const gitDiffRequestRef = useRef(0);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
   // The content box as state too, so its width can choose the diff's columns.
   const [contentBox, setContentBox] = useState<HTMLDivElement | null>(null);
   const attachContentBox = useCallback((element: HTMLDivElement | null) => {
     contentRef.current = element;
     setContentBox(element);
   }, []);
-  const diffLayout = useDiffLayout(contentBox);
+  const boxDiffLayout = useDiffLayout(contentBox);
   const autoDiffAppliedRef = useRef(false);
   const defaultPreviewEligibleRef = useRef(
     initialState === undefined && initialDisplayMode === undefined,
@@ -1360,6 +1321,10 @@ function TextFileViewer({
     }, 150);
     return () => window.clearTimeout(handle);
   }, [editorText]);
+
+  // The HTML preview's page URL (lib/html-preview.ts), or `fallback` when the
+  // server grants none and the page goes into a srcDoc frame on its own.
+  const [htmlFrame, setHtmlFrame] = useState<{ path: string; url?: string; version?: string | null; fallback?: boolean } | null>(null);
 
   onStateChangeRef.current = onStateChange;
   const onOpenFileRef = useRef(onOpenFile);
@@ -1733,6 +1698,10 @@ function TextFileViewer({
 
   const hasGitDiff = gitDiff?.supported === true && typeof gitDiff.patch === "string";
   const isDeletedDiff = hasGitDiff && gitDiff.status === "deleted";
+  // A file created or deleted whole has lines on one side only: two columns
+  // would leave half the box empty and wrap every line in the other half.
+  const diffOneSided = useMemo(() => hasGitDiff && isOneSidedPatch(gitDiff.patch!), [hasGitDiff, gitDiff?.patch]);
+  const diffLayout: DiffLayout = diffOneSided ? "stacked" : boxDiffLayout;
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
   const {
@@ -1767,11 +1736,40 @@ function TextFileViewer({
     }
   }, [data, isDelimitedTable, updateDisplayMode]);
 
+  // An HTML preview loads the page from the preview route, so its relative CSS,
+  // scripts and images load as they do from disk. Each new version of the file
+  // (a watch change, a reload) asks again (the server hands back the same live
+  // token) and reloads the frame; a change to only a stylesheet or script does
+  // not. A file the server grants no folder for (403: one only a session named)
+  // or a failed request falls back to the srcDoc frame.
+  const htmlPreviewActive = isHtml && effectiveDisplayMode === "preview";
+  const htmlVersion = htmlPreviewActive ? fileVersion(data) : null;
+  useEffect(() => {
+    if (!htmlPreviewActive) {
+      setHtmlFrame(null);
+      return;
+    }
+    const controller = new AbortController();
+    fetch(getFileApiUrl(filePath, "html-preview", sourceSessionId), { signal: controller.signal })
+      .then(async (r) => {
+        const body = await r.json().catch(() => null) as { url?: unknown } | null;
+        if (!r.ok || typeof body?.url !== "string") throw new Error(`HTTP ${r.status}`);
+        setHtmlFrame({ path: filePath, url: body.url, version: htmlVersion });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHtmlFrame({ path: filePath, fallback: true });
+      });
+    return () => controller.abort();
+  }, [htmlPreviewActive, htmlVersion, filePath, sourceSessionId]);
+  const htmlFrameUrl = htmlFrame?.path === filePath ? htmlFrame.url : undefined;
+  const htmlFallback = htmlFrame?.path === filePath && !!htmlFrame.fallback;
+
   // Large HTML: the source view loads 256 KB chunks, but a half document cannot
-  // render, so the preview fetches the whole file once. A new `data` (watch
+  // render, so the srcDoc fallback fetches the whole file once. A new `data` (watch
   // change, reload) refetches it; the previous page stays up meanwhile, so a
   // live change does not flash "Loading".
-  const needsHtmlFull = displayMode === "preview"
+  const needsHtmlFull = htmlFallback
+    && displayMode === "preview"
     && data?.language === "html"
     && data.truncated
     && data.size <= HTML_PREVIEW_MAX_BYTES;
@@ -1810,6 +1808,7 @@ function TextFileViewer({
     [data],
   );
 
+  const markdownPreviewPlugins = useLazyMarkdownPlugins(markdownPreviewRehypePlugins);
   const markdownPreview = useMemo(
     () => (frontmatter ? normalizeDisplayMath(frontmatter.body) : ""),
     [frontmatter],
@@ -1819,8 +1818,8 @@ function TextFileViewer({
   const prismReady = usePrismLanguage(language, Boolean(data) && language !== "text");
   const rawHtml = data?.truncated ? htmlFull?.text : viewerContent;
   const htmlPreview = useMemo(
-    () => isHtml && effectiveDisplayMode === "preview" ? injectSandboxedHtmlPolyfill(rawHtml ?? "") : "",
-    [isHtml, effectiveDisplayMode, rawHtml],
+    () => htmlPreviewActive && htmlFallback ? injectSandboxedHtmlPolyfill(rawHtml ?? "") : "",
+    [htmlPreviewActive, htmlFallback, rawHtml],
   );
   // A partly loaded HTML file previews whole, so Load more belongs to its source view.
   const showLoadMore = !!data?.truncated && !(isHtml && effectiveDisplayMode === "preview");
@@ -1975,6 +1974,64 @@ function TextFileViewer({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [displayMode, mentionLineRange, onMentionLines]);
+
+  // Picking an element in the HTML preview (lib/html-preview-pick.ts). A page
+  // the preview route served carries the picker and answers the frame's
+  // hello; the srcDoc fallback and a page too large to tag never do, and get
+  // no button. A pick becomes the mention a Source view selection inserts,
+  // naming the page the frame shows now. One pick ends picking, Shift keeps it.
+  const htmlFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const [htmlPickReady, setHtmlPickReady] = useState(false);
+  const [htmlPicking, setHtmlPicking] = useState(false);
+  const htmlPickAvailable = !!onMentionLines && !!htmlFrameUrl && htmlPickReady && !isEditing;
+  useEffect(() => {
+    if (!htmlPickAvailable) setHtmlPicking(false);
+  }, [htmlPickAvailable]);
+  useEffect(() => {
+    if (!htmlFrameUrl) setHtmlPickReady(false);
+  }, [htmlFrameUrl]);
+  useEffect(() => {
+    if (!htmlPickReady) return;
+    htmlFrameRef.current?.contentWindow?.postMessage({ type: PICK_SET, on: htmlPicking }, "*");
+  }, [htmlPickReady, htmlPicking]);
+  const handleHtmlFrameLoad = useCallback(() => {
+    setHtmlPickReady(false);
+    htmlFrameRef.current?.contentWindow?.postMessage({ type: PICK_HELLO }, "*");
+  }, []);
+  useEffect(() => {
+    if (!htmlFrameUrl) return;
+    const handleMessage = (event: MessageEvent) => {
+      if (!htmlFrameRef.current || event.source !== htmlFrameRef.current.contentWindow) return;
+      const message = event.data as { type?: unknown; lines?: unknown; page?: unknown; keep?: unknown } | null;
+      if (!message || typeof message !== "object") return;
+      if (message.type === PICK_READY) {
+        setHtmlPickReady(true);
+      } else if (message.type === PICK_CANCEL) {
+        setHtmlPicking(false);
+      } else if (message.type === PICK_DONE && htmlPicking) {
+        const page = pickedMentionPath(filePath, htmlFrameUrl, message.page, cwd);
+        if (page === null) return;
+        const lines = parsePickedLines(message.lines);
+        if (lines) onMentionLines?.(page, lines.startLine, lines.endLine);
+        else onAtMention?.(page, false);
+        if (message.keep !== true) setHtmlPicking(false);
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [cwd, filePath, htmlFrameUrl, htmlPicking, onAtMention, onMentionLines]);
+  useEffect(() => {
+    if (!htmlPicking) return;
+    // Ahead of the global Escape, which would stop the run.
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setHtmlPicking(false);
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [htmlPicking]);
 
   useEffect(() => {
     if (!isEditing) return;
@@ -2329,6 +2386,26 @@ function TextFileViewer({
                 </svg>
               </button>
             )}
+            {htmlPickAvailable && (
+              <button
+                type="button"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => setHtmlPicking((current) => !current)}
+                title={t("files.pickElement")}
+                aria-label={t("files.pickElement")}
+                aria-pressed={htmlPicking}
+                className="file-viewer-icon-button"
+                style={{
+                  background: htmlPicking ? "var(--bg-selected)" : "transparent",
+                  color: htmlPicking ? "var(--text)" : "var(--text-muted)",
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7" />
+                  <path d="m13 13 8 3-3.5 1.5L16 21Z" />
+                </svg>
+              </button>
+            )}
             {!isEditing && (onAtMention || onMentionLines) && (
               <button
                 type="button"
@@ -2336,7 +2413,7 @@ function TextFileViewer({
                 onClick={() => {
                   // Mention selected lines when a range is active (and line
                   // mention is wired up); otherwise fall back to a whole-file
-                  // @mention. Same button, behavior follows the selection.
+                  // mention. Same button, behavior follows the selection.
                   if (selectedLineRange && onMentionLines) {
                     mentionLineRange(selectedLineRange);
                   } else {
@@ -2615,6 +2692,20 @@ function TextFileViewer({
             isDark={isDark}
             layout={diffLayout}
           />
+        ) : htmlPreviewActive && htmlFrameUrl ? (
+          <iframe
+            key={`${htmlFrameUrl}|${htmlFrame?.version ?? ""}`}
+            ref={htmlFrameRef}
+            onLoad={handleHtmlFrameLoad}
+            src={htmlFrameUrl}
+            sandbox={HTML_PREVIEW_SANDBOX}
+            style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
+            title={t("i18n.htmlPreview")}
+          />
+        ) : htmlPreviewActive && !htmlFallback ? (
+          <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
+            {t("i18n.loading")}
+          </div>
         ) : isHtml && effectiveDisplayMode === "preview" && data?.truncated && !htmlFull?.text ? (
           <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
             {htmlFull?.error ?? t("i18n.loading")}
@@ -2622,25 +2713,31 @@ function TextFileViewer({
         ) : isHtml && effectiveDisplayMode === "preview" ? (
           <iframe
             srcDoc={htmlPreview}
-            sandbox="allow-scripts"
+            sandbox={HTML_PREVIEW_SANDBOX}
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
              title={t("i18n.htmlPreview")}
           />
         ) : isMarkdown && effectiveDisplayMode === "preview" ? (
+          <>
           <div
+            ref={markdownPreviewRef}
             className="markdown-body markdown-file-preview"
             style={{ padding: "24px 32px" }}
           >
             {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
             <ReactMarkdown
               remarkPlugins={markdownPreviewRemarkPlugins}
-              rehypePlugins={markdownPreviewRehypePlugins}
+              rehypePlugins={markdownPreviewPlugins}
               urlTransform={onOpenFile ? markdownUrlTransform : markdownAppUrlTransform}
               components={markdownComponents}
             >
               {markdownPreview}
             </ReactMarkdown>
           </div>
+          {quoteActions && (
+            <QuoteSelectionPopover {...quoteActions} rootRef={markdownPreviewRef} filePath={getRelativeFilePath(filePath, cwd)} />
+          )}
+          </>
         ) : isDelimitedTable && effectiveDisplayMode === "preview" ? (
           <DelimitedTable
             content={content}

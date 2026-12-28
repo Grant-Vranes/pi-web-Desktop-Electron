@@ -1,4 +1,8 @@
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// The fence lines normalizeDisplayMath() (lib/markdown.ts) reads, by the same rules.
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+// Only the first marker may be indented: a nested marker follows the spaces after
+// the one before it, so a line of spaced markers ("*   *   *") backtracks linearly.
+const LIST_ITEM_FENCE = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})+)(`{3,}(?!.*`)|~{3,})/;
 const LIST_ITEM = /^(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/;
 const HTML_TAG = /<[A-Za-z!/?]/;
 const INLINE_CODE = /`[^`]*`/g;
@@ -26,13 +30,15 @@ export function splitMarkdownBlocks(markdown: string): string[] {
   const lines = markdown.split("\n");
   const blocks: string[] = [];
   let current: string[] = [];
-  let fence: { marker: string; size: number } | null = null;
+  let fence: { marker: string; size: number; indent: number } | null = null;
   let inMath = false;
   let rawHtml = false;
   let afterBlank = false;
 
   for (const line of lines) {
     const blank = line.trim() === "";
+    // A line indented less than a list item's text ends the item, and a fence in it.
+    if (fence && !blank && !/^ *\t/.test(line) && line.search(/[^ ]/) < fence.indent) fence = null;
     if (afterBlank && !blank && !fence && !inMath && !rawHtml && current.length > 0
       && !/^[ \t]/.test(line) && !LIST_ITEM.test(line)) {
       blocks.push(current.join("\n") + "\n");
@@ -40,12 +46,14 @@ export function splitMarkdownBlocks(markdown: string): string[] {
     }
     current.push(line);
 
-    const fenceMatch = line.match(FENCE);
+    const listItemFence: RegExpMatchArray | null = fence ? null : line.match(LIST_ITEM_FENCE);
+    const fenceLine: string = line.slice(listItemFence?.[1].length ?? fence?.indent ?? 0);
+    const fenceMatch = fenceLine.match(FENCE);
     if (fenceMatch) {
       const marker = fenceMatch[1][0];
       const size = fenceMatch[1].length;
-      if (!fence) fence = { marker, size };
-      else if (marker === fence.marker && size >= fence.size && /^[ \t]*\r?$/.test(line.slice(fenceMatch[0].length))) fence = null;
+      if (!fence) fence = { marker, size, indent: listItemFence?.[1].length ?? 0 };
+      else if (marker === fence.marker && size >= fence.size && /^[ \t]*\r?$/.test(fenceLine.slice(fenceMatch[0].length))) fence = null;
     } else if (!fence) {
       if (DEFINITION.test(line)) return [markdown];
       const prose = line.replace(INLINE_CODE, "");
@@ -62,15 +70,16 @@ const FENCE_OPEN = /^(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$/;
 
 /**
  * A streaming block that is one fenced code block and nothing else: its
- * language and code, as react-markdown would hand them to the `code`
- * renderer (no trailing newline). A fence still being written has no closing
- * line yet. MarkdownBody renders such a block straight, so a long fence is
- * not run through the markdown parser again on every chunk. Anything else
- * (an indented fence, text after the closing line, a ```math fence, CR line
+ * language, code (as react-markdown would hand them to the `code` renderer,
+ * with no trailing newline), and whether its closing fence line has arrived.
+ * A fence still being written has no closing line yet (`closed: false`).
+ * MarkdownBody renders such a block straight, so a long fence is not run
+ * through the markdown parser again on every chunk. Anything else (an
+ * indented fence, text after the closing line, a ```math fence, CR line
  * endings, an info string with escapes or entities the parser decodes) is
  * null and parsed as usual.
  */
-export function parseFenceBlock(block: string): { lang: string; code: string } | null {
+export function parseFenceBlock(block: string): { lang: string; code: string; closed: boolean } | null {
   // The parser takes \r\n and \r as line endings, and decodes `\+` and
   // `&amp;` in the info string.
   if (block.includes("\r")) return null;
@@ -90,6 +99,7 @@ export function parseFenceBlock(block: string): { lang: string; code: string } |
   if (lang === "math") return null;
   // A closed fence's code is every line up to the closing one, a blank last
   // line included; an open fence's ends before the block's final line break.
-  const end = close !== -1 ? close : lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
-  return { lang, code: lines.slice(1, end).join("\n") };
+  const closed = close !== -1;
+  const end = closed ? close : lines.length > 1 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  return { lang, code: lines.slice(1, end).join("\n"), closed };
 }

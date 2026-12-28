@@ -219,6 +219,9 @@ interface Props {
   /** The project-rail column grew/shrank; the shell widens the sidebar to
    *  match so the rail never squeezes the conversations area. */
   onRailWidthChange?: (width: number, previousWidth: number) => void;
+  /** Whether the sidebar is on screen (`sidebarOpen` in AppShell). While it is
+   *  hidden the running-sessions poll pauses; the row state itself is kept. */
+  visible?: boolean;
 }
 
 
@@ -233,6 +236,8 @@ export interface SessionSidebarControl {
   openFolderForNewSession(onPicked: (target: NewSessionTarget) => void, returnFocusTo: HTMLElement | null): void;
   /** Pick the default working directory on behalf of the shell. */
   openDefaultDirectoryForNewSession(onPicked: (target: NewSessionTarget) => void): void;
+  /** The no-project page's "Starter project": ~/pi-cwd/starter, created if missing, validated like a pick. */
+  openStarterProjectForNewSession(onPicked: (target: NewSessionTarget) => void): void;
   refreshWorktrees(): void;
   /** Open a session by id (a quoted session's title in the transcript); false when unknown. */
   openSession(sessionId: string): boolean;
@@ -623,7 +628,7 @@ export function sameIdsOr(previous: Set<string>, ids: readonly string[]): Set<st
   return previous;
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, onProjectDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, onFileMutation, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onRailWidthChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, onProjectDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, onFileMutation, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onRailWidthChange, visible = true }: Props) {
   const { t, locale } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [toast, setToast] = useState<SidebarToastData | null>(null);
@@ -947,12 +952,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
     const schedule = () => {
       clearTimer();
-      if (stopped || document.visibilityState !== "visible") return;
+      if (stopped || !visible || document.visibilityState !== "visible") return;
       timer = setTimeout(() => void poll(), RUNNING_SESSIONS_POLL_MS);
     };
 
     const poll = async () => {
-      if (stopped || document.visibilityState !== "visible") return;
+      if (stopped || !visible || document.visibilityState !== "visible") return;
       const current = new AbortController();
       controller?.abort();
       controller = current;
@@ -1026,7 +1031,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       controller?.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [loadSessions]);
+  }, [loadSessions, visible]);
 
   useEffect(() => {
     onRunningSessionIdsChange?.(runningSessionIds);
@@ -1357,6 +1362,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
   }, [commitCustomPath]);
 
+  // The no-project page's "Starter project": ~/pi-cwd/starter, created if
+  // missing, then selected like any other directory.
+  const handleStarterProject = useCallback(async () => {
+    try {
+      const res = await fetch("/api/starter-project", { method: "POST" });
+      const data = await res.json() as { cwd?: string; error?: string };
+      if (data.cwd) deletedProjectKeysRef.current.delete(data.cwd);
+      if (data.cwd) await commitCustomPath(data.cwd, { remember: false });
+    } catch {
+      // ignore
+    }
+  }, [commitCustomPath]);
+
   // Close dropdowns on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -1460,6 +1478,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       folderReturnFocusRef.current = null;
       void handleDefaultCwd();
     },
+    openStarterProjectForNewSession: (onPicked) => {
+      folderPickRef.current = onPicked;
+      folderReturnFocusRef.current = null;
+      void handleStarterProject();
+    },
     refreshWorktrees,
     openSession: (sessionId) => {
       const session = allSessions.find((s) => s.id === sessionId);
@@ -1469,7 +1492,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     },
     createWorktree,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleDefaultCwd is stable and read through the imperative handle
-  }), [createWorktree, refreshWorktrees, allSessions, handleSelectSessionFromRail, selectedCwd]);
+  }), [createWorktree, refreshWorktrees, allSessions, handleSelectSessionFromRail, handleStarterProject, selectedCwd]);
 
   // Open the OS native file browser at the explorer's current root. Disabled
   // briefly while a request is in flight so the button never looks dead

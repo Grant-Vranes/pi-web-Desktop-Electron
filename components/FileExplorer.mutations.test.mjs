@@ -5,7 +5,7 @@ import test from "node:test";
 const source = (await readFile(new URL("./FileExplorer.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 test("explorer nodes expose a native contextual mutation menu", () => {
-  assert.match(source, /onContextMenu=\{\(event\) => onContextMenu\?\.\(node, event\)\}/);
+  assert.match(source, /\(event\) => onContextMenu\?\.\(node, event\)/);
   assert.match(source, /type: "create-file" \| "create-directory" \| "rename" \| "move" \| "copy" \| "delete"/);
   assert.match(source, /event\.preventDefault\(\)/);
   assert.match(source, /role="menu"/);
