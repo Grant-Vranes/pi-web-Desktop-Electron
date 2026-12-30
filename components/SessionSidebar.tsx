@@ -815,30 +815,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
   }, []);
 
-  // 导入留存下来的会话 (.jsonl):上传后服务端落盘到 pi 的会话目录,
-  // 列表刷新后它就像本机新建的一样出现。失败的原因在 toast 里说明。
-  const sessionImportInputRef = useRef<HTMLInputElement | null>(null);
-  const [importingSession, setImportingSession] = useState(false);
-  const handleImportSessionFile = useCallback(async (file: File) => {
-    setImportingSession(true);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch("/api/sessions/import", { method: "POST", body: form });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null) as { error?: string } | null;
-        showToast(t("sidebar.importFailed", { error: data?.error || `HTTP ${res.status}` }));
-        return;
-      }
-      showToast(t("sidebar.importDone"));
-      await loadSessions(false, true);
-    } catch (error) {
-      showToast(t("sidebar.importFailed", { error: error instanceof Error ? error.message : String(error) }));
-    } finally {
-      setImportingSession(false);
-    }
-  }, [loadSessions, showToast, t]);
-
   const initialLoadDone = useRef(false);
   useEffect(() => {
     const isFirst = !initialLoadDone.current;
@@ -1810,6 +1786,56 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     });
     return () => cancelAnimationFrame(raf);
   }, [scrollTargetSessionId, sessionDayGroups, collapsedDayGroups]);
+
+  // 导入留存下来的会话 (.jsonl):上传后服务端落盘到 pi 的会话目录,
+  // 列表刷新后它就像本机新建的一样出现。失败的原因在 toast 里说明。
+  const sessionImportInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingSession, setImportingSession] = useState(false);
+  // 导入成功后新行闪两下:等到行的分组展开、行真的渲染出来再闪(最多等
+  // 20 帧),动画结束自己把类摘掉。类加在 DOM 上,React 的行重渲染不写
+  // className,这个类不会被打掉。
+  const flashImportedRow = useCallback((id: string) => {
+    let tries = 0;
+    const tick = () => {
+      const row = conversationsListRef.current?.querySelector(`[data-session-id="${id}"]`);
+      if (!row && ++tries < 20) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      if (!row) return;
+      row.classList.add("session-row-flash");
+      row.addEventListener("animationend", () => row.classList.remove("session-row-flash"), { once: true });
+    };
+    requestAnimationFrame(tick);
+  }, []);
+  const handleImportSessionFile = useCallback(async (file: File) => {
+    setImportingSession(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      // 会话归到当前选中的项目:列表按项目过滤,不重定向的话,从别的
+      // 项目(或别的机器)导进来的行根本不会出现在这张列表里。
+      const targetCwd = selectedCwd ?? selectedCwdProp;
+      if (targetCwd) form.append("cwd", targetCwd);
+      const res = await fetch("/api/sessions/import", { method: "POST", body: form });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null) as { error?: string } | null;
+        showToast(t("sidebar.importFailed", { error: data?.error || `HTTP ${res.status}` }));
+        return;
+      }
+      const row = await res.json() as { id: string };
+      showToast(t("sidebar.importDone"));
+      // 新会话在活动列表里:收藏/归档视图看不见,切回去再定位。
+      setConversationsTab((tab) => (tab === "active" ? tab : "active"));
+      await loadSessions(false, true);
+      setScrollTargetSessionId(row.id);
+      flashImportedRow(row.id);
+    } catch (error) {
+      showToast(t("sidebar.importFailed", { error: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setImportingSession(false);
+    }
+  }, [loadSessions, showToast, t, flashImportedRow, selectedCwd, selectedCwdProp]);
 
   return (
     <div ref={railResizer.panelRef} className="project-sidebar-shell" style={{ display: "flex", height: "100%", overflow: "hidden", position: "relative" }}>
