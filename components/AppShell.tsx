@@ -1987,6 +1987,19 @@ export function AppShell() {
     );
   }, [selectedSession]);
 
+  // 导出留存:下载会话自己的 .jsonl（?format=jsonl，attachment），
+  // 导入入口能把它还原成会话。同源地址，锚点点击即下载，页面不动。
+  const handleExportSessionFile = useCallback(() => {
+    if (!selectedSession) return;
+    const anchor = document.createElement("a");
+    anchor.href = `/api/sessions/${encodeURIComponent(selectedSession.id)}/export?format=jsonl`;
+    anchor.download = "";
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }, [selectedSession]);
+
   // Open a native terminal window at the current session/new-session cwd.
   // The server resolves the git branch (including worktree checkouts) and
   // checks it out inside the new terminal so the user lands on the same
@@ -2492,6 +2505,66 @@ export function AppShell() {
             <path d="M12 7v5l3 2" />
           </svg>
           {!mobile && <span className="top-bar-label">{translate("history.label")}</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            handleExportSessionFile();
+            if (mobile && isNarrowMobile) setMobileToolbarMoreOpen(true);
+          }}
+          disabled={!selectedSession}
+          title={selectedSession ? translate("history.export") : translate("history.unsaved")}
+          aria-label={translate("history.export")}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
+            height: "100%",
+            padding: mobile ? 0 : "0 12px",
+            background: "none",
+            border: "none",
+            borderTop: "2px solid transparent",
+            borderRight: "1px solid var(--border)",
+            color: selectedSession ? "var(--text-muted)" : "var(--text-dim)",
+            cursor: selectedSession ? "pointer" : "not-allowed",
+            opacity: selectedSession ? 1 : 0.45,
+            flexShrink: 0,
+            fontSize: 11,
+            whiteSpace: "nowrap",
+          }}
+          onMouseEnter={(event) => {
+            if (!selectedSession) return;
+            event.currentTarget.style.color = "var(--text)";
+            event.currentTarget.style.background = "var(--bg-hover)";
+          }}
+          onMouseLeave={(event) => {
+            event.currentTarget.style.color = selectedSession ? "var(--text-muted)" : "var(--text-dim)";
+            event.currentTarget.style.background = "none";
+          }}
+          data-mobile-toolbar-action={mobile ? "export" : undefined}
+        >
+          <svg
+            width={mobile ? 16 : 12}
+            height={mobile ? 16 : 12}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{
+              color: selectedSession ? "var(--text-muted)" : "var(--text-dim)",
+              flexShrink: 0,
+            }}
+            aria-hidden="true"
+          >
+            <path d="M12 4v10" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M4 20h16" />
+          </svg>
+          {!mobile && <span className="top-bar-label">{translate("history.exportLabel")}</span>}
         </button>
         <button
           type="button"
