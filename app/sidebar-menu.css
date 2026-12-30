@@ -618,6 +618,26 @@ html[data-keyboard-open] .sidebar-sheet {
   white-space: pre;
 }
 
+/* A detail line (the import's destination project): the card grows past its
+   one-row height, the line wraps whole below the message and the buttons,
+   muted. Two classes beat the pointer media query's fixed height below. */
+.sidebar-toast.has-detail {
+  height: auto;
+  min-height: 36px;
+  flex-wrap: wrap;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.sidebar-toast-detail {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
 /* No box of its own unless a toast wraps (the files' toast, sidebar.css). */
 .sidebar-toast-buttons {
   display: contents;

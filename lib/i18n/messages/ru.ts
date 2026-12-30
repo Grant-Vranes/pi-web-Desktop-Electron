@@ -550,6 +550,7 @@ export const ruLocale: LocalePlugin = {
     "sidebar.refresh": "Обновить",
     "sidebar.importSession": "Импорт сессии",
     "sidebar.importDone": "Сессия импортирована",
+    "sidebar.importedTo": "Импортировано в {project}",
     "sidebar.importFailed": "Не удалось импортировать: {error}",
     "sidebar.selectProject": "Выбрать проект…",
     "sidebar.filterProjects": "Фильтр проектов…",

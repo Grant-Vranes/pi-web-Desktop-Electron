@@ -51,3 +51,14 @@ test("a tail renders after the message's head, in a span of its own", () => {
   // Without one, the message is the plain one-line span.
   assert.doesNotMatch(render({ id: 6, message: "Forked “x”", actions: [] }), /has-tail|sidebar-toast-message-(head|tail)/);
 });
+
+test("a detail renders as its own muted line; the card grows only then", () => {
+  const html = render({ id: 7, message: "Session imported", detail: "Imported to horseMD", actions: [] });
+  assert.match(html, /^<div class="sidebar-toast-region" role="status" aria-live="polite"><div class="sidebar-toast has-detail">/);
+  assert.match(html, /<span class="sidebar-toast-detail" dir="auto" title="Imported to horseMD">Imported to horseMD<\/span>/);
+  // The detail line comes after the buttons, so the wrap puts it below the row.
+  const card = html.slice(html.indexOf("sidebar-toast has-detail"));
+  assert.ok(card.indexOf("sidebar-toast-buttons") < card.indexOf("sidebar-toast-detail"));
+  // Without one, neither the class nor the line is there.
+  assert.doesNotMatch(render({ id: 8, message: "Session imported", actions: [] }), /has-detail|sidebar-toast-detail/);
+});

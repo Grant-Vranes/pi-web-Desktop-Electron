@@ -633,9 +633,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [toast, setToast] = useState<SidebarToastData | null>(null);
   const toastIdRef = useRef(0);
-  const showToast = useCallback((message: string, actions: SidebarToastAction[] = [], tail?: string) => {
+  const showToast = useCallback((message: string, actions: SidebarToastAction[] = [], tail?: string, detail?: string) => {
     toastIdRef.current += 1;
-    setToast({ id: toastIdRef.current, message, ...(tail ? { tail } : {}), actions });
+    setToast({ id: toastIdRef.current, message, ...(tail ? { tail } : {}), ...(detail ? { detail } : {}), actions });
   }, []);
   // Tracked in a ref only: the version is compared against the polled value to
   // decide whether the list needs reloading, and no render reads it.
@@ -1823,8 +1823,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         showToast(t("sidebar.importFailed", { error: data?.error || `HTTP ${res.status}` }));
         return;
       }
-      const row = await res.json() as { id: string };
-      showToast(t("sidebar.importDone"));
+      const row = await res.json() as { id: string; cwd: string; projectRoot?: string; projectKey?: string };
+      showToast(t("sidebar.importDone"), [], undefined, t("sidebar.importedTo", {
+        project: projectDisplayName(row.projectRoot ?? row.cwd, row.projectKey ? projectAliases[row.projectKey] : undefined),
+      }));
       // 新会话在活动列表里:收藏/归档视图看不见,切回去再定位。
       setConversationsTab((tab) => (tab === "active" ? tab : "active"));
       await loadSessions(false, true);
@@ -1835,7 +1837,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     } finally {
       setImportingSession(false);
     }
-  }, [loadSessions, showToast, t, flashImportedRow, selectedCwd, selectedCwdProp]);
+  }, [loadSessions, showToast, t, flashImportedRow, selectedCwd, selectedCwdProp, projectAliases]);
 
   return (
     <div ref={railResizer.panelRef} className="project-sidebar-shell" style={{ display: "flex", height: "100%", overflow: "hidden", position: "relative" }}>

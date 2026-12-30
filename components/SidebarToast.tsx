@@ -26,6 +26,12 @@ export interface SidebarToastData {
    * then " · 3f9a”").
    */
   tail?: string;
+  /**
+   * A muted second line under the message (the import's destination project):
+   * the card grows and the line wraps whole, never stealing space from the
+   * message or the buttons.
+   */
+  detail?: string;
   actions: SidebarToastAction[];
   /** Stays until answered or dismissed: a question (an upload's Replace or Skip), not a notice. */
   sticky?: boolean;
@@ -81,7 +87,7 @@ function SidebarToastCard({ toast, dismissLabel, durationMs, onDismissRef }: Toa
   return (
     <div
       ref={cardRef}
-      className="sidebar-toast"
+      className={`sidebar-toast${toast.detail ? " has-detail" : ""}`}
       // Only a mouse pauses it: a tap would leave it "hovered" until the next
       // tap elsewhere, and the toast would never go.
       onPointerEnter={(event) => {
@@ -129,6 +135,9 @@ function SidebarToastCard({ toast, dismissLabel, durationMs, onDismissRef }: Toa
           <CloseIcon size={12} />
         </button>
       </span>
+      {toast.detail ? (
+        <span className="sidebar-toast-detail" dir="auto" title={toast.detail}>{toast.detail}</span>
+      ) : null}
     </div>
   );
 }

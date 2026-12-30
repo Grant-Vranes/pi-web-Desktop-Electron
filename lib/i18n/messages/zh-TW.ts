@@ -550,6 +550,7 @@ export const zhTWLocale: LocalePlugin = {
     "sidebar.refresh": "重新整理",
     "sidebar.importSession": "匯入會話",
     "sidebar.importDone": "已匯入會話",
+    "sidebar.importedTo": "已匯入到 {project}",
     "sidebar.importFailed": "匯入失敗：{error}",
     "sidebar.selectProject": "選擇專案…",
     "sidebar.filterProjects": "篩選專案…",

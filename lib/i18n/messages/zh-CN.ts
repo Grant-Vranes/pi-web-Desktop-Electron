@@ -550,6 +550,7 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.refresh": "刷新",
     "sidebar.importSession": "导入会话",
     "sidebar.importDone": "已导入会话",
+    "sidebar.importedTo": "已导入到 {project}",
     "sidebar.importFailed": "导入失败：{error}",
     "sidebar.selectProject": "选择项目…",
     "sidebar.filterProjects": "筛选项目…",

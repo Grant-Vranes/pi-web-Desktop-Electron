@@ -550,6 +550,7 @@ export const koLocale: LocalePlugin = {
     "sidebar.refresh": "새로고침",
     "sidebar.importSession": "세션 가져오기",
     "sidebar.importDone": "세션을 가져왔습니다",
+    "sidebar.importedTo": "{project}(으)로 가져왔습니다",
     "sidebar.importFailed": "가져오기 실패: {error}",
     "sidebar.selectProject": "프로젝트 선택…",
     "sidebar.filterProjects": "프로젝트 검색…",

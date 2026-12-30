@@ -547,6 +547,7 @@ export const arLocale: LocalePlugin = {
     "sidebar.refresh": "تحديث",
     "sidebar.importSession": "استيراد جلسة",
     "sidebar.importDone": "تم استيراد الجلسة",
+    "sidebar.importedTo": "تم الاستيراد إلى {project}",
     "sidebar.importFailed": "فشل الاستيراد: {error}",
     "sidebar.selectProject": "تحديد مشروع…",
     "sidebar.filterProjects": "تصفية المشاريع…",

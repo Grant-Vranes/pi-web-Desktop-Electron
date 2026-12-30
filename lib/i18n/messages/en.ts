@@ -550,6 +550,7 @@ export const enMessages = {
   "sidebar.refresh": "Refresh",
   "sidebar.importSession": "Import session",
   "sidebar.importDone": "Session imported",
+  "sidebar.importedTo": "Imported to {project}",
   "sidebar.importFailed": "Import failed: {error}",
   "sidebar.selectProject": "Select project…",
   "sidebar.filterProjects": "Filter projects…",
