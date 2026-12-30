@@ -2,6 +2,7 @@
   "name": "@agegr/pi-web",
   "version": "0.25.0",
   "description": "Web UI for the pi coding agent",
+  "desktopName": "pi-web.desktop",
   "homepage": "https://agegr.github.io/pi-web/",
   "repository": {
     "type": "git",
@@ -180,13 +181,15 @@
       "icon": "public/icons/icon-white-512.png"
     },
     "linux": {
+      "category": "Development",
       "artifactName": "pi-web-${version}-${arch}.${ext}",
       "target": [
         "AppImage",
         "deb"
       ],
       "maintainer": "agegr <noreply@users.noreply.github.com>",
-      "icon": "public/icons/icon-white-512.png"
+      "icon": "public/icons/icon-white-512.png",
+      "syncDesktopName": true
     }
   }
 }

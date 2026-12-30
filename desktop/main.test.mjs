@@ -5,6 +5,15 @@ import test from "node:test";
 
 const source = await readFile(new URL("./main.cjs", import.meta.url), "utf8");
 
+test("pins the Linux window class to the desktop entry so the dock resolves the icon", () => {
+  // Electron derives WM_CLASS / app_id from app.name (package.json name
+  // "@agegr/pi-web"), which matches no .desktop entry and leaves the dock
+  // iconless; setName("pi-web") fixes it (the --class switch does not), and
+  // the userData path that setName would move is kept where it was.
+  const linuxBlock = source.match(/if \(process\.platform === "linux"\) \{\s*const userDataDir = app\.getPath\("userData"\);\s*app\.setName\("pi-web"\);\s*app\.setPath\("userData", userDataDir\);/);
+  assert.ok(linuxBlock, "linux app.name/userData pin missing from main.cjs");
+});
+
 test("polls the running-session endpoint for the native taskbar indicator", () => {
   assert.match(source, /const RUNNING_STATUS_POLL_MS = 2500/);
   assert.match(source, /fetch\(`\$\{URL\}\/api\/agent\/running`, \{ cache: "no-store" \}\)/);

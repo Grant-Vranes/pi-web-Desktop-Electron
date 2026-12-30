@@ -103,6 +103,26 @@ import { errorMessage } from "@/lib/errors";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
 import { useWebCards } from "@/hooks/useWebCards";
 import { useTerminalColumns } from "@/hooks/useTerminalColumns";
+import { ChatSearchBar } from "./ChatSearchBar";
+import {
+  CHAT_SEARCH_DEBOUNCE_MS,
+  CHAT_SEARCH_MAX_PREFILL,
+  chatSearchCountLabel,
+  chatSearchUrl,
+  wrapChatSearchIndex,
+  type ChatSearchJump,
+  type ChatSearchResponse,
+} from "@/lib/chat-search";
+import {
+  CHAT_SEARCH_ACTIVE_HIGHLIGHT,
+  CHAT_SEARCH_HITS_HIGHLIGHT,
+  chatSearchHighlightSupported,
+  clearChatSearchHighlights,
+  collectChatSearchMatches,
+  nthChatSearchMatch,
+  registerChatSearchHighlight,
+  scrollChatSearchRangeIntoView,
+} from "@/lib/chat-search-highlight";
 
 interface Props {
   session: SessionInfo | null;
@@ -867,6 +887,20 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
   const [pendingSearchScroll, setPendingSearchScroll] = useState<Props["searchTarget"]>(null);
+  // The in-chat find bar (Ctrl+F). Its jumps share the reveal path below, so a
+  // hit — a sidebar search's or the bar's — takes the same scroll, flash and
+  // through-page, and a hit inside folded Process details opens them.
+  const [chatSearch, setChatSearch] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
+  const [chatSearchHits, setChatSearchHits] = useState<ChatSearchResponse["hits"]>([]);
+  const [chatSearchTotal, setChatSearchTotal] = useState(0);
+  const [chatSearchStatus, setChatSearchStatus] = useState<"idle" | "loading" | "ready" | "failed">("idle");
+  const [chatSearchActive, setChatSearchActive] = useState(0);
+  const [chatSearchTarget, setChatSearchTarget] = useState<ChatSearchJump | null>(null);
+  const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const chatSearchFocusRef = useRef<HTMLElement | null>(null);
+  const chatSearchSeqRef = useRef(0);
+  const chatSearchOpenRef = useRef(false);
+  chatSearchOpenRef.current = chatSearch.open;
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
     ? (pendingSearchScroll?.blockIndex === undefined
@@ -987,8 +1021,39 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     }
   }, [entryIds, pendingScrollRestore, restoreAnchorReady, scrollToBottom, scrollToMessage, searchTarget, visibleCount]);
 
+  // The dim mark on every match the rendered transcript holds. Computed when
+  // the query, the results or the rendered coverage change — not per jump —
+  // and painted through the CSS Custom Highlight API, so the memoized
+  // Markdown never re-renders for the search. Declared before the reveal
+  // effect below: within one commit its marks are set first, then the jump's
+  // active mark, so a landing that widens the window cannot erase it. A
+  // browser without the API keeps the block flash.
+  const chatSearchRenderedKey = `${chatSearch.query}\u0000${chatSearchStatus}\u0000${entryIds.length}\u0000${visibleCount}`;
+  useLayoutEffect(() => {
+    if (!chatSearch.open || !chatSearchHighlightSupported()) return;
+    const query = chatSearch.query.trim();
+    const container = scrollContainerRef.current;
+    if (!query || chatSearchStatus !== "ready" || !container) {
+      registerChatSearchHighlight(CHAT_SEARCH_HITS_HIGHLIGHT, []);
+      registerChatSearchHighlight(CHAT_SEARCH_ACTIVE_HIGHLIGHT, []);
+      return;
+    }
+    registerChatSearchHighlight(CHAT_SEARCH_HITS_HIGHLIGHT, collectChatSearchMatches(container, query));
+    // A changed query invalidates the active mark until the next jump.
+    registerChatSearchHighlight(CHAT_SEARCH_ACTIVE_HIGHLIGHT, []);
+    return () => {
+      registerChatSearchHighlight(CHAT_SEARCH_HITS_HIGHLIGHT, []);
+      registerChatSearchHighlight(CHAT_SEARCH_ACTIVE_HIGHLIGHT, []);
+    };
+  }, [chatSearchRenderedKey, chatSearch.open, chatSearch.query, chatSearchStatus, scrollContainerRef]);
+
+  // The one door both search flows walk through: when the entry is not loaded,
+  // one page comes down through it, however far up it is; none when it is on
+  // another branch. The find bar's jumps (chatSearchTarget) and a sidebar
+  // search's hit (searchTarget) behave alike.
+  const activeJump = chatSearchTarget ?? searchTarget;
   useEffect(() => {
-    if (!searchTarget || loading) return;
+    if (!activeJump || loading) return;
     const controller = new AbortController();
     // An aborted page never lands (loadContext() drops it), so the abort lets go of the history at once.
     let holdsHistory = false;
@@ -998,7 +1063,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     };
     const locate = async () => {
       const history = searchHistoryRef.current;
-      let found = history.entryIds.includes(searchTarget.entryId);
+      let found = history.entryIds.includes(activeJump.entryId);
       let loaded = 0;
       if (!found && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
         loadingOlderRef.current = true;
@@ -1006,8 +1071,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         captureAnchor();
         try {
           // One page down through the hit, however far up it is; none when it is on another branch.
-          const context = await loadOlderPage(searchTarget.sessionId, history.historyCursor, { through: searchTarget.entryId, signal: controller.signal });
-          found = Boolean(context?.entryIds.includes(searchTarget.entryId));
+          const context = await loadOlderPage(activeJump.sessionId, history.historyCursor, { through: activeJump.entryId, signal: controller.signal });
+          found = Boolean(context?.entryIds.includes(activeJump.entryId));
           loaded = context?.entryIds.length ?? 0;
           // Nothing landed: no place to hold.
           if (!context) scrollAnchorRef.current = null;
@@ -1021,9 +1086,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         scrollAnchorRef.current = null;
         // Rows from the hit to the end: an answer and its thinking are two.
         setVisibleCount((current) => Math.max(current, (history.entryIds.length + loaded) * 2));
-        setPendingSearchScroll(searchTarget);
-      } else {
+        setPendingSearchScroll(activeJump);
+      } else if (activeJump === searchTarget) {
         onSearchTargetHandled?.(searchTarget);
+      } else {
+        setChatSearchTarget(null);
       }
     };
     void locate();
@@ -1031,24 +1098,156 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       controller.abort();
       letGo();
     };
-  }, [searchTarget, loading, loadOlderPage, onSearchTargetHandled, captureAnchor]);
+  }, [activeJump, searchTarget, loading, loadOlderPage, onSearchTargetHandled, captureAnchor]);
 
   useLayoutEffect(() => {
-    if (!pendingSearchScroll || pendingSearchScroll !== searchTarget) return;
+    if (!pendingSearchScroll || pendingSearchScroll !== activeJump) return;
     const selector = `[data-entry-id="${CSS.escape(pendingSearchScroll.entryId)}"]`;
     const element = scrollContainerRef.current?.querySelector<HTMLElement>(searchMessage?.role === "user" ? selector : `${selector} [data-search-target]`);
     if (element) {
-      // A hit inside open Process details lands below their stuck header, not under it.
-      const processHeader = element.closest("[data-process-details]")?.querySelector<HTMLElement>("[data-process-header]");
-      scrollToMessage(element, 16 + (processHeader?.offsetHeight ?? 0));
-      element.animate([
-        { backgroundColor: "var(--bg-selected)" },
-        { backgroundColor: "transparent" },
-      ], { duration: 2500 });
+      // The find bar's own jump marks the matched text itself and centres it,
+      // however deep in a tall block it sits. A sidebar search's hit (and any
+      // browser without the Custom Highlight API) keeps the row reveal: top
+      // of the block, under a stuck header if one is there, plus the flash.
+      const isBarJump = pendingSearchScroll === chatSearchTarget;
+      const activeRange = isBarJump && chatSearchHighlightSupported()
+        ? nthChatSearchMatch(
+          element,
+          chatSearch.query,
+          chatSearchHits.reduce((count, hit, index) => (
+            index < chatSearchActive && hit.entryId === pendingSearchScroll.entryId && hit.blockIndex === pendingSearchScroll.blockIndex ? count + 1 : count
+          ), 0),
+        )
+        : null;
+      if (activeRange && scrollContainerRef.current) {
+        scrollChatSearchRangeIntoView(scrollContainerRef.current, activeRange);
+        registerChatSearchHighlight(CHAT_SEARCH_ACTIVE_HIGHLIGHT, [activeRange]);
+      } else {
+        // A hit inside open Process details lands below their stuck header, not under it.
+        const processHeader = element.closest("[data-process-details]")?.querySelector<HTMLElement>("[data-process-header]");
+        scrollToMessage(element, 16 + (processHeader?.offsetHeight ?? 0));
+        element.animate([
+          { backgroundColor: "var(--bg-selected)" },
+          { backgroundColor: "transparent" },
+        ], { duration: 2500 });
+      }
     }
     setPendingSearchScroll(null);
-    onSearchTargetHandled?.(pendingSearchScroll);
-  }, [pendingSearchScroll, searchTarget, searchMessage, scrollContainerRef, scrollToMessage, onSearchTargetHandled]);
+    if (pendingSearchScroll === searchTarget) onSearchTargetHandled?.(searchTarget);
+    else setChatSearchTarget(null);
+  }, [pendingSearchScroll, activeJump, searchTarget, searchMessage, scrollContainerRef, scrollToMessage, onSearchTargetHandled, chatSearchTarget, chatSearch.query, chatSearchHits, chatSearchActive]);
+
+  // Focus follows the bar, wherever its open came from (the shortcut, or a
+  // re-press that refocuses it); closing hands it back, as the desktop find
+  // bar does.
+  useEffect(() => {
+    if (!chatSearch.open) return;
+    const input = chatSearchInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [chatSearch.open]);
+
+  const openChatSearch = useCallback(() => {
+    if (!session?.id) return;
+    if (!chatSearchOpenRef.current) {
+      chatSearchFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    setChatSearch((current) => {
+      if (current.open) return current;
+      // Prefill from the selection, as the browser find does; a multi-line or
+      // very long selection is noise, not a query.
+      const selection = typeof window.getSelection === "function" ? String(window.getSelection()).trim() : "";
+      const prefill = selection && selection.length <= CHAT_SEARCH_MAX_PREFILL && !selection.includes("\n") ? selection : "";
+      return { open: true, query: prefill };
+    });
+  }, [session?.id]);
+
+  const closeChatSearch = useCallback(() => {
+    setChatSearch((current) => (current.open ? { ...current, open: false } : current));
+    setChatSearchTarget(null);
+    clearChatSearchHighlights();
+    const restore = chatSearchFocusRef.current;
+    chatSearchFocusRef.current = null;
+    if (restore && document.contains(restore)) restore.focus();
+  }, []);
+
+  const setChatSearchQuery = useCallback((query: string) => {
+    setChatSearch((current) => ({ ...current, query }));
+  }, []);
+
+  const jumpToChatSearchHit = useCallback((forward: boolean) => {
+    if (!chatSearchHits.length) return;
+    const index = wrapChatSearchIndex(chatSearchActive, chatSearchHits.length, forward);
+    setChatSearchActive(index);
+    const sessionId = session?.id;
+    const hit = chatSearchHits[index];
+    if (!sessionId || !hit) return;
+    // A fresh identity per jump: re-jumping the entry the chat already shows
+    // re-runs the reveal instead of being swallowed by the equal-state guards.
+    setChatSearchTarget({ sessionId, entryId: hit.entryId, blockIndex: hit.blockIndex, seq: (chatSearchSeqRef.current += 1) });
+  }, [chatSearchActive, chatSearchHits, session?.id]);
+
+  // One debounced request per paused query, the request it replaces aborted —
+  // the @ menu's rule (useDebouncedQuery). A running session's hits stay
+  // stale until the next query: the reload after the run refreshes the file.
+  useEffect(() => {
+    if (!chatSearch.open) return;
+    const sessionId = session?.id;
+    const query = chatSearch.query.trim();
+    if (!sessionId || !query) {
+      setChatSearchHits([]);
+      setChatSearchTotal(0);
+      setChatSearchStatus("idle");
+      return;
+    }
+    const controller = new AbortController();
+    setChatSearchStatus("loading");
+    const timer = setTimeout(() => {
+      fetch(chatSearchUrl(sessionId, query), { signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(String(res.status));
+          return (await res.json()) as ChatSearchResponse;
+        })
+        .then((data) => {
+          if (controller.signal.aborted) return;
+          setChatSearchHits(data.hits);
+          setChatSearchTotal(data.total);
+          setChatSearchActive(0);
+          setChatSearchStatus("ready");
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setChatSearchStatus("failed");
+        });
+    }, CHAT_SEARCH_DEBOUNCE_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [chatSearch.open, chatSearch.query, session?.id]);
+
+  // Ctrl+F opens the find bar. Claimed synchronously, so the desktop find bar
+  // (desktop/find-bar.cjs, a deferred check on the same keydown) and the
+  // browser's native find both yield to the prevented keydown, and the file
+  // viewer — told to check defaultPrevented — yields too. The terminal keeps
+  // the key: xterm cancels it itself, and the keydown never reaches here.
+  // Only the main chat claims the key: a side chat's panel would open a
+  // second bar on the one press. An extension dialog waiting on the person
+  // keeps its keys, as it keeps Esc.
+  useEffect(() => {
+    if (panel) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented) return;
+      if (event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey || (!event.ctrlKey && !event.metaKey)) return;
+      if (event.target instanceof Element && event.target.closest("dialog, [role='dialog']")) return;
+      if (!session?.id) return;
+      event.preventDefault();
+      openChatSearch();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [panel, session?.id, openChatSearch]);
 
   // IntersectionObserver on the sentinel div at the top of the message list.
   // When it becomes visible, load the next page of older messages.
@@ -1542,6 +1741,30 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
         >
           <NoticeShelf notices={notices} floating onPauseChange={setNoticePaused} onClose={dismissNotice} closeLabel={t("chat.close")} />
         </div>
+        {chatSearch.open && session?.id && (
+          <div
+            style={{
+              position: "absolute",
+              top: 12,
+              right: isMobile ? 0 : CHAT_MINIMAP_WIDTH,
+              zIndex: 45,
+              display: "flex",
+              justifyContent: "flex-end",
+              padding: `0 ${CHAT_COLUMN_PADDING}px`,
+              pointerEvents: "none",
+            }}
+          >
+            <ChatSearchBar
+              query={chatSearch.query}
+              onQueryChange={setChatSearchQuery}
+              inputRef={chatSearchInputRef}
+              countLabel={chatSearchCountLabel(chatSearchStatus, chatSearchActive, chatSearchTotal, t("chat.findNoResults"), t("chat.findSearchFailed"))}
+              onPrevious={() => jumpToChatSearchHit(false)}
+              onNext={() => jumpToChatSearchHit(true)}
+              onClose={closeChatSearch}
+            />
+          </div>
+        )}
         {extensionDialog && (
           <ExtensionDialog key={extensionDialog.id} request={extensionDialog} waitingCount={waitingExtensionDialogCount} onRespond={respondToExtensionUi} />
         )}

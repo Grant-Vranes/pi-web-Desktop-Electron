@@ -2057,6 +2057,9 @@ function TextFileViewer({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // The in-chat find bar (ChatWindow's window listener) claims Ctrl+F
+      // first and prevents the key; the viewer keeps it only when nobody did.
+      if (event.defaultPrevented) return;
       if (
         event.repeat
         || event.key.toLowerCase() !== "f"

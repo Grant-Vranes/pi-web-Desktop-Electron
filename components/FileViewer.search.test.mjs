@@ -39,6 +39,12 @@ test("Cmd/Ctrl+F opens search without hijacking other inputs", () => {
   assert.match(textViewer, /closest\("input, textarea, \[contenteditable='true'\]"\)/);
 });
 
+test("Ctrl+F yields when the in-chat find bar has claimed the key", () => {
+  // ChatWindow's listener registers first and prevents the keydown; the
+  // viewer's search keeps the key only when nobody did.
+  assert.match(textViewer, /if \(event\.defaultPrevented\) return;\s*\n\s*if \(\s*\n\s*event\.repeat\s*\n\s*\|\| event\.key\.toLowerCase\(\) !== "f"/);
+});
+
 test("search styles exist", () => {
   assert.match(cssSource, /\.file-search-input \{/);
   assert.match(cssSource, /\.file-source-search-hit \{/);

@@ -315,6 +315,9 @@ export interface SessionInfo {
   /** True when the session is filed in the sidebar Archive tab. Persisted in
    *  ~/.pi/agent/archived-sessions.json, independent of the JSONL file itself. */
   archived?: boolean;
+  /** True when the user starred the session (sidebar Favorites tab). Persisted in
+   *  ~/.pi/agent/favorite-sessions.json, independent of the JSONL file itself. */
+  favorited?: boolean;
 }
 
 export interface TurnAnchor {

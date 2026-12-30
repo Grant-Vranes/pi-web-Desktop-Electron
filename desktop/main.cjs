@@ -27,6 +27,20 @@ const RUNNING_STATUS_POLL_MS = 2500;
 const RUNNING_TRAY_FRAME_MS = 600;
 const RUNNING_DOCK_ICON_FRAMES = ["dock-running-dim.png", "dock-running-bright.png"];
 
+// Linux dock association: the dock only shows the .desktop entry's `Icon=pi-web`
+// while the running window's X11 WM_CLASS / Wayland app_id resolves to the
+// `pi-web.desktop` entry. Electron derives that id from app.name, which is the
+// package.json name ("@agegr/pi-web") and matches nothing, so the dock falls
+// back to a generic icon no matter what icon files exist. Pin the id to the
+// entry's name (verified: `app.setName` moves WM_CLASS, `--class` does not);
+// userData follows app.name, so its previous location is captured first and
+// kept, and an upgrade never relocates the user's data.
+if (process.platform === "linux") {
+  const userDataDir = app.getPath("userData");
+  app.setName("pi-web");
+  app.setPath("userData", userDataDir);
+}
+
 let mainWindow = null;
 let tray = null;
 let serverProc = null;

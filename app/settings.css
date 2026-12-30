@@ -2175,6 +2175,20 @@
   flex-shrink: 0;
 }
 
+/* App icon: the chosen SVG preview and the row's actions keep to one line. */
+.settings-app-icon-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.settings-app-icon-preview {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
 .settings-general-error {
   margin: 8px 0 0;
   color: var(--danger);

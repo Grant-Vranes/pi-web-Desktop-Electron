@@ -679,7 +679,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [changesCount, setChangesCount] = useState(0);
   const [changesCollapsed, setChangesCollapsed] = useState(true);
   const [collapsedDayGroups, setCollapsedDayGroups] = useState<Set<string>>(() => loadCollapsedDayGroups());
-  const [conversationsTab, setConversationsTab] = useState<"active" | "archived">("active");
+  const [conversationsTab, setConversationsTab] = useState<"active" | "favorites" | "archived">("active");
   const [sessionRefreshDone, setSessionRefreshDone] = useState(false);
   const sessionRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
@@ -1534,14 +1534,22 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     ? sessionsForProject(allSessions, selectedProject.key)
     : allSessions;
 
-  // Split by archive flag so each sidebar tab renders its own day groups.
+  // Split by archive/favorite flag so each sidebar tab renders its own day
+  // groups. A favorited session stays in the active list (the star is a mark,
+  // not a move); the Favorites tab collects the project's starred sessions.
+  // Archived ones stay in the Archive tab alone.
   const activeSessions = conversationsTab === "active"
     ? filteredSessions.filter((session) => !session.archived)
+    : [];
+  const favoriteSessions = conversationsTab === "favorites"
+    ? filteredSessions.filter((session) => session.favorited && !session.archived)
     : [];
   const archivedSessions = conversationsTab === "archived"
     ? filteredSessions.filter((session) => session.archived)
     : [];
-  const tabSessions = conversationsTab === "active" ? activeSessions : archivedSessions;
+  const tabSessions = conversationsTab === "active"
+    ? activeSessions
+    : conversationsTab === "favorites" ? favoriteSessions : archivedSessions;
 
   // Remember every project that has been selected, including directories with
   // no session file yet. Without this, an empty project disappears as soon as
@@ -2198,6 +2206,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           tab={conversationsTab}
           onChange={setConversationsTab}
           activeCount={filteredSessions.filter((session) => !session.archived).length}
+          favoriteCount={filteredSessions.filter((session) => session.favorited && !session.archived).length}
           archivedCount={filteredSessions.filter((session) => session.archived).length}
           t={t}
         />
@@ -2286,7 +2295,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         )}
         {!loading && !error && sessionFamilies.length === 0 && (
           <div style={{ padding: "16px 14px", color: "var(--text-muted)", fontSize: 12 }}>
-            {conversationsTab === "archived" ? t("sidebar.noArchivedSessions") : t("sidebar.noSessions")}
+            {conversationsTab === "archived"
+              ? t("sidebar.noArchivedSessions")
+              : conversationsTab === "favorites" ? t("sidebar.noFavoriteSessions") : t("sidebar.noSessions")}
           </div>
         )}
         {sessionDayGroups.map((group) => {
@@ -2306,6 +2317,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
               runningSessionIds={runningSessionIds}
               unreadSessionIds={unreadSessionIds}
               archivedView={conversationsTab === "archived"}
+              allowBulkArchive={conversationsTab === "active"}
               onSelectSession={handleSelectSessionFromList}
               onRenamed={loadSessions}
               onArchivedChange={loadSessions}
@@ -2531,8 +2543,8 @@ function ConversationsTabButton({
       style={{
         display: "inline-flex",
         alignItems: "center",
-        gap: 5,
-        padding: "4px 8px",
+        gap: 4,
+        padding: "2px 6px",
         border: "none",
         background: isActive ? "var(--bg-selected)" : "none",
         color: isActive ? "var(--text)" : "var(--text-dim)",
@@ -2555,27 +2567,35 @@ function ConversationsTabButton({
         e.currentTarget.style.color = "var(--text-dim)";
       }}
     >
-      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-        <span className="sidebar-section-marker" aria-hidden="true" style={isActive ? {} : { opacity: 0.4 }} />
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
         <span>{label}</span>
       </span>
-      {count > 0 && <span className="sidebar-section-count">{count}</span>}
+      {count > 0 && (
+        <span
+          className="sidebar-section-count"
+          style={{ minWidth: 15, height: 15, padding: "0 4px", fontSize: 9 }}
+        >
+          {count}
+        </span>
+      )}
     </button>
   );
 }
 
-/** Two-tab switcher (Conversations | Archive) that replaces the single
- *  sidebar-section-title inside the conversations heading. */
+/** Three-tab switcher (Conversations | Favorites | Archive) that replaces the
+ *  single sidebar-section-title inside the conversations heading. */
 function ConversationsTabs({
   tab,
   onChange,
   activeCount,
+  favoriteCount,
   archivedCount,
   t,
 }: {
-  tab: "active" | "archived";
-  onChange: (tab: "active" | "archived") => void;
+  tab: "active" | "favorites" | "archived";
+  onChange: (tab: "active" | "favorites" | "archived") => void;
   activeCount: number;
+  favoriteCount: number;
   archivedCount: number;
   t: Translate;
 }) {
@@ -2597,6 +2617,12 @@ function ConversationsTabs({
         onClick={() => onChange("active")}
         label={t("sidebar.tabConversations")}
         count={activeCount}
+      />
+      <ConversationsTabButton
+        isActive={tab === "favorites"}
+        onClick={() => onChange("favorites")}
+        label={t("sidebar.tabFavorites")}
+        count={favoriteCount}
       />
       <ConversationsTabButton
         isActive={tab === "archived"}
@@ -3368,6 +3394,7 @@ function SessionDayGroupSection({
   runningSessionIds,
   unreadSessionIds,
   archivedView,
+  allowBulkArchive = true,
   onSelectSession,
   onRenamed,
   onArchivedChange,
@@ -3382,6 +3409,9 @@ function SessionDayGroupSection({
   runningSessionIds: Set<string>;
   unreadSessionIds: Set<string>;
   archivedView: boolean;
+  /** False on the Favorites tab: bulk-archiving a starred set from there is
+   *  a surprise; archiving is the Archive tab's job. */
+  allowBulkArchive?: boolean;
   onSelectSession: (s: SessionInfo) => void;
   onRenamed?: () => void;
   onArchivedChange?: () => void;
@@ -3448,7 +3478,7 @@ function SessionDayGroupSection({
         {/* Bulk archive for the whole day group. Shown only on the active
             Conversations tab, revealed on header hover (collapsed or expanded)
             so the label stays uncluttered otherwise. Kept visible mid-flight. */}
-        {!archivedView && (headerHovered || bulkBusy) && (
+        {allowBulkArchive && !archivedView && (headerHovered || bulkBusy) && (
           <button
             onClick={handleBulkArchive}
             disabled={bulkBusy}
@@ -3745,6 +3775,27 @@ function SessionItem({
     }
   }, [session.id, session.transient, session.archived, onArchivedChange]);
 
+  // 收藏 star: same sidecar PATCH as the archive toggle; onArchivedChange is
+  // the shared "the session list changed, reload it" callback.
+  const [favoriting, setFavoriting] = useState(false);
+  const toggleFavorite = useCallback(async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (session.transient) return;
+    setFavoriting(true);
+    try {
+      await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ favorited: !session.favorited }),
+      });
+      onArchivedChange?.();
+    } catch {
+      // ignore
+    } finally {
+      setFavoriting(false);
+    }
+  }, [session.id, session.transient, session.favorited, onArchivedChange]);
+
   const handleContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const handled = dispatchSessionRowContextMenu({
       id: session.id,
@@ -3876,6 +3927,15 @@ function SessionItem({
                 transition: "color 0.1s",
               }}
             >
+              {/* Favorited star: persistent, so a starred session is findable
+                  in the active list without opening the Favorites tab. */}
+              {session.favorited && (
+                <span title={t("sidebar.favorited")} style={{ display: "flex", flexShrink: 0 }}>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="var(--warning)" stroke="var(--warning)" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                </span>
+              )}
               {session.transient ? (
                 // No file yet: a link would open a session no other tab can load.
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
@@ -3962,6 +4022,35 @@ function SessionItem({
           {/* Action buttons — shown on hover */}
           {hovered && !session.transient && (
             <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+              {/* Favorite (收藏) star: filled amber while starred. */}
+              <button
+                onClick={toggleFavorite}
+                title={t(session.favorited ? "sidebar.unfavoriteTitle" : "sidebar.favoriteTitle")}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  width: 32, height: 32, padding: 0,
+                  background: "var(--bg-hover)", border: "1px solid var(--border)",
+                  borderRadius: 7,
+                  color: session.favorited ? "var(--warning)" : "var(--text-muted)",
+                  cursor: "pointer", flexShrink: 0,
+                  transition: "background 0.12s, color 0.12s, border-color 0.12s",
+                  opacity: favoriting ? 0.5 : 1,
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = "var(--bg-selected)";
+                  e.currentTarget.style.color = "var(--warning)";
+                  e.currentTarget.style.borderColor = "rgba(251,191,36,0.4)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.background = "var(--bg-hover)";
+                  e.currentTarget.style.color = session.favorited ? "var(--warning)" : "var(--text-muted)";
+                  e.currentTarget.style.borderColor = "var(--border)";
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill={session.favorited ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                </svg>
+              </button>
               <button
                 onClick={startRename}
                 title={t("sidebar.rename")}

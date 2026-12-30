@@ -24,6 +24,8 @@ const { ignoreClosedOutput, wireChildProcessLifecycle } = require("./process-lif
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { preparePreviewSecrets } = require("./rotate-preview-secrets");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const { ensureWritableRuntime } = require("./writable-runtime");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { openWhenServing } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createRunRecordTracker, getOpenUrl, getRunDir } = require("./run-records");
@@ -77,7 +79,10 @@ function exitWhenIdle(code) {
 
 function startServer({ port, hostname, openBrowser }) {
   const pkgDir = path.join(__dirname, "..");
-  const nextDir = path.join(pkgDir, ".next");
+  // Read-only installs (root-owned deb, AppImage squashfs, macOS /Applications)
+  // cannot host the preview-secret rotation; run Next from a staged user copy.
+  const runtime = ensureWritableRuntime(pkgDir);
+  const nextDir = path.join(runtime.dir, ".next");
 
   // Resolve next's CLI entry directly to avoid relying on .bin symlinks (which
   // may not exist when installed via npx).
@@ -97,7 +102,7 @@ function startServer({ port, hostname, openBrowser }) {
   const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
   const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD);
 
-  if (!fs.existsSync(nextDir)) {
+  if (!fs.existsSync(path.join(pkgDir, ".next"))) {
     console.error("Build artifacts not found. Please report this issue.");
     process.exit(1);
   }
@@ -129,7 +134,7 @@ function startServer({ port, hostname, openBrowser }) {
   // otherwise give the server a visible console window of its own, and closing
   // it kills the server. Started from a terminal, the server still shares it.
   const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
-    cwd: pkgDir,
+    cwd: runtime.dir,
     stdio: ["inherit", "pipe", "inherit", "ipc"],
     env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_LAUNCHER_IPC: "1" },
     windowsHide: true,

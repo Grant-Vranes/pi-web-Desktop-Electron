@@ -4606,8 +4606,6 @@ span.token.table {
    scrollTop and scrollHeight are the ones they were. */
 .sidebar-container.sidebar-settled > * {
   content-visibility: hidden;
-
-}
 }
 
 /* Desktop sidebar: animate width */
@@ -4882,6 +4880,17 @@ span.token.table {
 .file-source-search-hit-active {
   background: rgba(245, 158, 11, 0.5);
   outline: 1px solid #f59e0b;
+}
+
+/* The in-chat find bar's marks (CSS Custom Highlight API, lib/chat-search-highlight.ts).
+   ::highlight() takes paint properties only — no outline here. */
+::highlight(chat-search-hits) {
+  background-color: rgba(245, 158, 11, 0.28);
+}
+
+::highlight(chat-search-hit-active) {
+  background-color: #f59e0b;
+  color: #1c1917;
 }
 
 /* --- Project rail hover card: destructive "delete project" footer --- */

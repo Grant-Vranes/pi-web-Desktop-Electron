@@ -17,6 +17,7 @@ import { readEntryLabels } from "@/lib/entry-labels";
 import { computeSessionTotalActiveMs } from "@/lib/session-timing";
 import { computeSessionStats } from "@/lib/session-stats";
 import { archiveSession, forgetArchivedSession, unarchiveSession } from "@/lib/archived-sessions";
+import { favoriteSession, forgetFavoriteSession, unfavoriteSession } from "@/lib/favorite-sessions";
 import { startServerPerf } from "@/lib/perf";
 import { computeSessionRevision } from "@/lib/session-revision";
 import { readSubagentRun, readSubagentSessionResources } from "@/lib/subagents";
@@ -183,20 +184,28 @@ export async function GET(
   }
 }
 
-// PATCH /api/sessions/[id]  body: { name?: string, archived?: boolean }
+// PATCH /api/sessions/[id]  body: { name?: string, archived?: boolean, favorited?: boolean }
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
   try {
-    const body = await req.json() as { name?: string; archived?: boolean };
+    const body = await req.json() as { name?: string; archived?: boolean; favorited?: boolean };
 
     // Archive toggle is persisted in a sidecar file, not the JSONL session.
     // It works for transient sessions too (no file resolution required).
     if (typeof body.archived === "boolean") {
       if (body.archived) archiveSession(id);
       else unarchiveSession(id);
+      invalidateSessionListCache();
+      return NextResponse.json({ ok: true });
+    }
+
+    // Favorite (收藏) star: the same sidecar scheme, one flag per session.
+    if (typeof body.favorited === "boolean") {
+      if (body.favorited) favoriteSession(id);
+      else unfavoriteSession(id);
       invalidateSessionListCache();
       return NextResponse.json({ ok: true });
     }
@@ -237,6 +246,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Session not found" }, { status: 404 });
     }
     forgetArchivedSession(id);
+    forgetFavoriteSession(id);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });

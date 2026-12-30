@@ -43,6 +43,7 @@ import { PluginsConfig } from "./PluginsConfig";
 import { McpConfig } from "./McpConfig";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
 import { FontSettings } from "./FontSettings";
+import { AppIconSettings } from "./AppIconSettings";
 import { HttpProxyForm } from "./HttpProxyForm";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
 import { readJsonOrThrow } from "@/lib/fetch-json";
@@ -611,6 +612,8 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           </p>
         )}
       </section>
+
+      <AppIconSettings />
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">{t("common.language")}</h3>

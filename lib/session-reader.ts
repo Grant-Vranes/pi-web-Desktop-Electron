@@ -15,6 +15,7 @@ import { shortenText } from "./text-cut";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
 import { readArchivedSessionIds } from "./archived-sessions";
+import { readFavoriteSessionIds } from "./favorite-sessions";
 import { skillExpansionToCommand } from "./slash-display";
 import { sessionReferencesAsMentions } from "./session-reference-block";
 import { MAX_TOOL_RESULT_IMAGE_BYTES, TOOL_RESULT_IMAGE_MIMES } from "./tool-result-images";
@@ -301,10 +302,19 @@ async function buildSessionList(scanned: ScannedSessionInfo[]): Promise<SessionI
   // Stamp the archive flag from the persisted sidecar so the sidebar can split
   // active vs archived sessions without a second round-trip.
   const archivedIds = readArchivedSessionIds();
-  const stamped = archivedIds.size > 0
-    ? sessions.map((session) => (archivedIds.has(session.id) ? { ...session, archived: true } : session))
+  // Same for the favorite (收藏) star: a sidecar read per list, never per row.
+  const favoriteIds = readFavoriteSessionIds();
+  const flagged = archivedIds.size > 0 || favoriteIds.size > 0
+    ? sessions.map((session) => {
+        if (!archivedIds.has(session.id) && !favoriteIds.has(session.id)) return session;
+        return {
+          ...session,
+          ...(archivedIds.has(session.id) ? { archived: true } : {}),
+          ...(favoriteIds.has(session.id) ? { favorited: true } : {}),
+        };
+      })
     : sessions;
-  return attachSessionProjectInfo(stamped);
+  return attachSessionProjectInfo(flagged);
 }
 
 /**

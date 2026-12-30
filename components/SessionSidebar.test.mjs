@@ -247,3 +247,26 @@ test("the favicon counts sessions that finished while the tab was hidden (#1484)
     /\}, \[awaitingInputSessionIds, unreadSessionIds, hiddenFinishedSessionIds\]\);/,
   );
 });
+
+test("the row's favorite star PATCHes the favorited flag and reloads the list", () => {
+  assert.match(
+    sessionItemSource,
+    /const toggleFavorite = useCallback\(async \(e: React\.MouseEvent\) => \{[\s\S]*?body: JSON\.stringify\(\{ favorited: !session\.favorited \}\)[\s\S]*?onArchivedChange\?\.\(\);/,
+  );
+  // The persistent star only renders for a favorited session, and the
+  // button's title flips with the flag.
+  assert.match(sessionItemSource, /\{session\.favorited && \(/);
+  assert.match(sessionItemSource, /t\(session\.favorited \? "sidebar\.unfavoriteTitle" : "sidebar\.favoriteTitle"\)/);
+});
+
+test("the Favorites tab collects the project's starred active sessions", () => {
+  // Three tabs, one filter each; favorites never pull archived rows in.
+  assert.match(source, /"active" \| "favorites" \| "archived"/);
+  assert.match(
+    source,
+    /const favoriteSessions = conversationsTab === "favorites"\s*\?\s*filteredSessions\.filter\(\(session\) => session\.favorited && !session\.archived\)/,
+  );
+  // No bulk archive on the Favorites tab: archiving a starred set from there
+  // is a surprise; that is the Archive tab's job.
+  assert.match(source, /allowBulkArchive && !archivedView && \(headerHovered \|\| bulkBusy\)/);
+});

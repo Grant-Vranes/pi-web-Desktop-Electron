@@ -10,6 +10,7 @@ import { ImagePreview } from "./ImagePreview";
 import { ThinkingIcon } from "./ThinkingIcon";
 import { FileText } from "./HighlightedText";
 import { copyText } from "@/lib/clipboard";
+import { copyMessageSvg } from "@/lib/message-svg";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useFoldInPlace } from "@/hooks/useFoldInPlace";
@@ -338,6 +339,55 @@ function MessageCopyButton({ text, visible = true }: { text: string; visible?: b
         </svg>
       )}
       <span className="message-action-label">{copied ? t("i18n.copied") : t("i18n.copy")}</span>
+    </button>
+  );
+}
+
+/**
+ * A message's "Copy as image" action: the rendered Markdown blocks of the
+ * reply as one SVG that keeps the formatting and colors on screen. It reads
+ * the message from the DOM at the click, so it lives beside the reply's
+ * ordinary Copy and is only offered where a reply renders Markdown.
+ */
+function MessageCopySvgButton({ visible = true }: { visible?: boolean }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const copy = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const root = event.currentTarget.closest<HTMLElement>('[data-message-role="assistant"]');
+    if (!root) return;
+    copyMessageSvg(root).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }, () => {});
+  };
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      title={t("i18n.copyAsImage")}
+      style={{
+        ...MESSAGE_ACTION_STYLE,
+        color: copied ? "var(--accent)" : "var(--text-dim)",
+        opacity: visible ? 1 : 0,
+        pointerEvents: visible ? "auto" : "none",
+        transition: "opacity 0.12s",
+      }}
+      onMouseEnter={(e) => { if (!copied) e.currentTarget.style.color = "var(--accent)"; }}
+      onMouseLeave={(e) => { if (!copied) e.currentTarget.style.color = "var(--text-dim)"; }}
+    >
+      {copied ? (
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      ) : (
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <path d="M21 15l-5-5L5 21" />
+        </svg>
+      )}
+      <span className="message-action-label">{copied ? t("i18n.copied") : t("i18n.copyAsImage")}</span>
     </button>
   );
 }
@@ -1035,7 +1085,10 @@ function AssistantMessageView({
           </button>
         )}
         {textContent && !isStreaming && (
-          <MessageCopyButton text={stripAnsi(textContent)} visible={hovered} />
+          <>
+            <MessageCopyButton text={stripAnsi(textContent)} visible={hovered} />
+            <MessageCopySvgButton visible={hovered} />
+          </>
         )}
         {time && !isStreaming && (
           <span style={{ fontSize: 10, color: "var(--text-dim)", marginLeft: "auto", whiteSpace: "nowrap" }}>{time}</span>
