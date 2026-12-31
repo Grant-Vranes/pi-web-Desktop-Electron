@@ -140,7 +140,7 @@ pi-web -p 8080 -H 0.0.0.0 --no-open
 PI_WEB_PASSWORD='a-long-random-password' pi-web --hostname 0.0.0.0
 ```
 
-密码认证不加密连接，请不要将 Pi Web 以明文 HTTP 暴露到公网；请通过可信反向代理或 VPN 提供 HTTPS。
+密码认证不加密连接。跨公网访问时，请使用桌面应用的**手机远程访问（Phone Access from Anywhere，Beta；[Mac](./docs/macos-app.md#phone-access-from-anywhere)、[Windows](./docs/windows-app.md#phone-access-from-anywhere)）**、通过反向代理提供 HTTPS，或使用 VPN；并将反向代理的主机名加入 `PI_WEB_ALLOWED_HOSTS`。
 
 With many chats, terminals or file previews active at once, plain HTTP limits the browser to six connections and requests start to wait; see [Serving Pi Web over HTTP/2](./docs/http2.md).
 

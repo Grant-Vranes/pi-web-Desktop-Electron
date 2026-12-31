@@ -84,21 +84,6 @@ function startServer({ port, hostname, openBrowser }) {
   const runtime = ensureWritableRuntime(pkgDir);
   const nextDir = path.join(runtime.dir, ".next");
 
-  // Resolve next's CLI entry directly to avoid relying on .bin symlinks (which
-  // may not exist when installed via npx).
-  let nextBin;
-  try {
-    nextBin = require.resolve("next/dist/bin/next", { paths: [pkgDir] });
-  } catch {
-    // Fallback: locate next package root and derive the bin path manually.
-    try {
-      const nextPkg = require.resolve("next/package.json", { paths: [pkgDir] });
-      nextBin = path.join(path.dirname(nextPkg), "dist", "bin", "next");
-    } catch {
-      nextBin = path.join(pkgDir, "node_modules", "next", "dist", "bin", "next");
-    }
-  }
-
   const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
   const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD);
 
@@ -125,15 +110,16 @@ function startServer({ port, hostname, openBrowser }) {
   const nextArgs = ["start", "-p", port];
   nextArgs.push("-H", hostname);
 
-  // Always run next's JS entry with node directly — avoids .bin symlink issues
-  // and path-with-spaces problems on Windows when shell: true is used.
+  // Always run the JS entry with node directly: avoids .bin symlinks (which may
+  // not exist when installed via npx) and path-with-spaces problems on Windows
+  // when shell: true is used.
   // Nothing is sent over the IPC channel: the OS closes it however this
   // launcher ends, SIGKILL included, and the server then shuts itself down
   // instead of running on with nobody to stop it (lib/server-process.ts).
   // windowsHide: a launcher without a console (pm2, a Scheduled Task) would
   // otherwise give the server a visible console window of its own, and closing
   // it kills the server. Started from a terminal, the server still shares it.
-  const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
+  const child = spawn(process.execPath, getNextNodeArgs(path.join(__dirname, "next-server.js"), nextArgs), {
     cwd: runtime.dir,
     stdio: ["inherit", "pipe", "inherit", "ipc"],
     env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_LAUNCHER_IPC: "1" },

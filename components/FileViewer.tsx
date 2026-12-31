@@ -53,6 +53,7 @@ import { isPlantUmlLang } from "@/lib/plantuml";
 import { DelimitedTable } from "./DelimitedTable";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { HighlightedText } from "./HighlightedText";
+import { MarkdownContentsButton } from "./MarkdownContentsButton";
 import { MentionIcon } from "./SidebarIcons";
 import { QuoteSelectionPopover, type QuoteSelectionPopoverProps } from "./QuoteSelectionPopover";
 import { diffGapLabel, isOneSidedPatch, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffCellType, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
@@ -2458,6 +2459,9 @@ function TextFileViewer({
                   </svg>
                 </button>
               </>
+            )}
+            {isMarkdown && !isEditing && effectiveDisplayMode === "preview" && (
+              <MarkdownContentsButton rootRef={markdownPreviewRef} source={markdownPreview} plugins={markdownPreviewPlugins} />
             )}
           </div>
 

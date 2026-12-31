@@ -241,6 +241,9 @@ export interface SessionSidebarControl {
   refreshWorktrees(): void;
   /** Open a session by id (a quoted session's title in the transcript); false when unknown. */
   openSession(sessionId: string): boolean;
+  /** Upstream's tab switch (the phone swipe's "open Sessions"); see the
+   *  handle below for why this fork's sidebar only takes the drawer opening. */
+  showSessions(): void;
   createWorktree(project: ProjectChoice, branch: string): Promise<{ path: string } | { error: string }>;
 }
 
@@ -1490,6 +1493,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       handleSelectSessionFromRail(session);
       return true;
     },
+    // Upstream switches to the Sessions tab here (the phone swipe). This
+    // sidebar has no tabs — the session list is always visible above the
+    // explorer — so the drawer opening itself (the shell's setSidebarOpen,
+    // called right after) is the whole effect.
+    showSessions: () => undefined,
     createWorktree,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- handleDefaultCwd is stable and read through the imperative handle
   }), [createWorktree, refreshWorktrees, allSessions, handleSelectSessionFromRail, handleStarterProject, selectedCwd]);
