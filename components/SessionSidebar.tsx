@@ -2216,9 +2216,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             onClick={handleNewSession}
             disabled={newSessionDisabled || conversationsTab === "archived"}
             title={canCreateSession ? t("sidebar.newSessionTitle", { path: selectedCwd ?? "" }) : t("sidebar.selectProject")}
+            aria-label={t("sidebar.new")}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><line x1="6" y1="1" x2="6" y2="11" /><line x1="1" y1="6" x2="11" y2="6" /></svg>
-            {t("sidebar.new")}
           </button>
           <ToolbarIconButton
             onClick={toggleAllDayGroups}
