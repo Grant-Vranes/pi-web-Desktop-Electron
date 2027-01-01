@@ -2129,6 +2129,7 @@ export const koLocale: LocalePlugin = {
   "todos.ttImage": "이미지 삽입(붙여넣기/끌어다 놓기 가능)",
   "todos.ttUndo": "실행 취소",
   "todos.ttRedo": "다시 실행",
+    "todos.resizeImage": "드래그하여 크기 조절",
   "todos.projectTodos": "{name} 할 일",
   },
 };

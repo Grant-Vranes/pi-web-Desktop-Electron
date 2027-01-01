@@ -3,10 +3,10 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import ImageExtension from "@tiptap/extension-image";
 import Placeholder from "@tiptap/extension-placeholder";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
+import { ResizableImage } from "./todo/ResizableImage";
 import { useI18n } from "@/hooks/useI18n";
 import { useTodos } from "@/hooks/useTodos";
 import {
@@ -236,7 +236,7 @@ function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
   const editor = useEditor({
     extensions: [
       StarterKit,
-      ImageExtension.configure({ allowBase64: true }),
+      ResizableImage.configure({ allowBase64: true }),
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder: t("todos.detailPlaceholder") }),

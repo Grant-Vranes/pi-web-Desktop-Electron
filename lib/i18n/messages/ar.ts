@@ -2129,6 +2129,7 @@ export const arLocale: LocalePlugin = {
   "todos.ttImage": "إدراج صورة (أو الصق/أفلت صورة)",
   "todos.ttUndo": "تراجع",
   "todos.ttRedo": "إعادة",
+    "todos.resizeImage": "اسحب لتغيير الحجم",
   "todos.projectTodos": "مهام {name}",
   },
 

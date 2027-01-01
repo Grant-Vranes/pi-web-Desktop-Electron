@@ -879,6 +879,41 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
   border-radius: 6px;
   margin: 4px 0;
 }
+
+/* Resizable images (components/todo/ResizableImage.tsx): the selected image
+   grows a drag handle; the width is a stored percentage. */
+.todo-resize-img-wrap { display: block; margin: 4px 0; }
+.todo-resize-img-box {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+.todo-resize-img-box img {
+  width: 100%;
+  height: auto;
+  display: block;
+  max-width: 100%;
+}
+.todo-resize-img-box .todo-resize-handle {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.todo-resize-img-wrap[data-selected] .todo-resize-handle { opacity: 1; }
+.todo-resize-img-wrap[data-selected] .todo-resize-img-box {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
 .todo-rte-content ul[data-type="taskList"] {
   list-style: none;
   padding-left: 4px;

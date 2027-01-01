@@ -2129,6 +2129,7 @@ export const ruLocale: LocalePlugin = {
   "todos.ttImage": "Вставить изображение (или вставить/перетащить)",
   "todos.ttUndo": "Отменить",
   "todos.ttRedo": "Повторить",
+    "todos.resizeImage": "Потяните, чтобы изменить размер",
   "todos.projectTodos": "Задачи: {name}",
   },
 };

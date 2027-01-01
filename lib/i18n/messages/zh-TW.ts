@@ -2129,6 +2129,7 @@ export const zhTWLocale: LocalePlugin = {
   "todos.ttImage": "插入圖片（也可直接貼上/拖入）",
   "todos.ttUndo": "復原",
   "todos.ttRedo": "重做",
+    "todos.resizeImage": "拖曳調整大小",
   "todos.projectTodos": "{name} 的待辦",
   },
 };

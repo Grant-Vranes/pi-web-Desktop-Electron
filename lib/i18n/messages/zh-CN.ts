@@ -2129,6 +2129,7 @@ export const zhCNLocale: LocalePlugin = {
   "todos.ttImage": "插入图片（也可直接粘贴/拖入）",
   "todos.ttUndo": "撤销",
   "todos.ttRedo": "重做",
+    "todos.resizeImage": "拖动调整大小",
   "todos.projectTodos": "{name} 的待办",
   },
 };

@@ -2129,6 +2129,7 @@ export const enMessages = {
   "todos.ttImage": "Insert image (or paste/drop one)",
   "todos.ttUndo": "Undo",
   "todos.ttRedo": "Redo",
+    "todos.resizeImage": "Drag to resize",
   "todos.projectTodos": "{name} todos",
 } satisfies Record<string, string>;
 
