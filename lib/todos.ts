@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, statSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
@@ -9,6 +9,7 @@ import { errorCode } from "./errors";
 import { errorMessage } from "./errors";
 import {
   isTodoFileTooLarge,
+  MAX_ATTACHMENTS_PER_TASK,
   MAX_GROUPS,
   MAX_TASKS,
   MAX_TASKS_PER_GROUP,
@@ -74,6 +75,19 @@ function cache(): { reads: Map<string, CachedRead> } {
 
 export function getTodosPath(agentDir = getAgentDir()): string {
   return join(agentDir, "pi-web-todos.json");
+}
+
+/** Attachment files live under this dir, named by their id alone. */
+export function getTodosAttachmentsDir(agentDir = getAgentDir()): string {
+  return join(agentDir, "pi-web-todos-attachments");
+}
+
+function deleteAttachmentFile(attachmentId: string, agentDir = getAgentDir()): void {
+  try {
+    rmSync(join(getTodosAttachmentsDir(agentDir), attachmentId), { force: true });
+  } catch (error) {
+    console.warn(`[pi-web] could not delete the attachment file ${attachmentId}: ${errorMessage(error)}`);
+  }
 }
 
 function emptyFile(): TodoFile {
@@ -285,6 +299,7 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
             urgency: request.urgency ?? 0,
             dueDate: request.dueDate ?? null,
             sortOrder: nextTaskOrder(group),
+            attachments: [],
             createdAt: now,
             updatedAt: now,
             doneAt: null,
@@ -361,6 +376,31 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
             }
           }
           changed = totalTasks(file) !== before;
+          break;
+        }
+        case "add-attachment": {
+          const { task } = findTask(file, request.taskId);
+          if (task.attachments.length >= MAX_ATTACHMENTS_PER_TASK) {
+            throw new TodosFullError(`That task is full (at most ${MAX_ATTACHMENTS_PER_TASK} attachments)`);
+          }
+          if (task.attachments.some((entry) => entry.id === request.attachment.id)) {
+            throw new TodoMissingError("That attachment already exists");
+          }
+          task.attachments.push(request.attachment);
+          task.updatedAt = now;
+          changed = true;
+          break;
+        }
+        case "delete-attachment": {
+          const { task } = findTask(file, request.taskId);
+          const attachment = task.attachments.find((entry) => entry.id === request.attachmentId);
+          if (!attachment) throw new TodoMissingError("That attachment no longer exists");
+          task.attachments = task.attachments.filter((entry) => entry.id !== request.attachmentId);
+          task.updatedAt = now;
+          changed = true;
+          // The file goes with the metadata; a missed unlink leaves an orphan
+          // file under a uuid nobody references, which is harmless.
+          deleteAttachmentFile(request.attachmentId);
           break;
         }
       }

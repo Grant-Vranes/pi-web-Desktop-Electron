@@ -1,5 +1,9 @@
 /* The todo panel (components/TodoPanel.tsx), shown as a right-panel tab.
-   Uses the theme tokens only; the layout mirrors the chat's quiet panels. */
+   The look follows Indicatorlight's focudo list — group rail with a
+   three-segment progress bar, task rows separated by dividers, a segmented
+   status switch, a meta card, and a bordered rich editor — mapped onto Pi
+   Web's theme tokens: accent stays --accent, in-progress takes --warning,
+   done takes --success. */
 
 .todo-panel {
   display: flex;
@@ -12,18 +16,20 @@
 /* ---- Group rail (Indicatorlight's fd-sidebar) ---- */
 .todo-groups {
   flex-shrink: 0;
-  width: 168px;
+  width: 176px;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-panel) 60%, var(--bg));
+  background: color-mix(in srgb, var(--bg-panel) 62%, var(--bg));
   min-height: 0;
 }
 
 .todo-groups-label {
   padding: 12px 10px 6px;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--text-dim);
 }
 
@@ -36,13 +42,16 @@
 
 .todo-group-item {
   position: relative;
-  padding: 6px 8px;
+  padding: 7px 9px;
   border-radius: 8px;
   cursor: pointer;
   transition: background 120ms ease;
 }
 .todo-group-item:hover { background: var(--bg-hover); }
-.todo-group-item.is-active { background: color-mix(in srgb, var(--accent) 10%, var(--bg-hover)); }
+.todo-group-item.is-active {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-hover));
+}
+.todo-group-item.is-active .todo-group-name { font-weight: 600; }
 .todo-group-item.is-drop {
   background: color-mix(in srgb, var(--accent) 14%, var(--bg-panel));
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
@@ -64,15 +73,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text);
 }
-.todo-group-item.is-active .todo-group-name { font-weight: 500; }
 
 .todo-group-count {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 10.5px;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--text-dim);
 }
 
@@ -103,20 +112,22 @@
 }
 .todo-group-tool:hover { background: var(--bg-selected-row, var(--bg-hover)); color: var(--text); }
 .todo-group-tool.is-bound { color: var(--accent); }
+.todo-group-tool.is-open { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .todo-group-tool.is-danger:hover { color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--bg-hover)); }
 .todo-group-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* The three-segment progress bar: done / in-progress / to-do shares of the group. */
+/* The three-segment progress bar (done / in-progress / to-do), focudo's
+   green-yellow-grey mix on Pi Web's tokens. */
 .todo-group-bar {
   display: flex;
-  height: 3px;
+  height: 4px;
   border-radius: 999px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--text-dim) 22%, transparent);
+  background: color-mix(in srgb, var(--text-dim) 20%, transparent);
   margin-top: 5px;
 }
 .todo-seg.is-done { background: var(--success); }
-.todo-seg.is-prog { background: var(--accent); }
+.todo-seg.is-prog { background: var(--warning); }
 .todo-seg.is-todo { background: color-mix(in srgb, var(--text-dim) 45%, transparent); }
 
 .todo-group-project {
@@ -142,8 +153,7 @@ button.todo-group-project:hover, button.todo-group-project.is-open {
 }
 button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* The project picker a group's link button (or its project chip) opens:
-   every known project as a binding choice, the current one checked. */
+/* The project picker a group's link button (or its project chip) opens. */
 .todo-bind-menu {
   position: absolute;
   z-index: 30;
@@ -204,12 +214,12 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 
 .todo-new-group-btn {
   margin: 0 8px 10px;
-  padding: 5px 8px;
-  border: 1px dashed var(--border);
-  border-radius: 7px;
+  padding: 6px 9px;
+  border: 1px dashed color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 8px;
   background: none;
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: 11.5px;
   cursor: pointer;
   text-align: left;
 }
@@ -230,7 +240,6 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
   align-items: center;
   gap: 8px;
   padding: 10px 14px 8px;
-  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
@@ -244,8 +253,8 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 
 .todo-title-main {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -291,33 +300,33 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-new {
   display: flex;
   gap: 6px;
-  padding: 10px 14px 4px;
+  padding: 0 14px 8px;
   flex-shrink: 0;
 }
 
 .todo-new-input {
   flex: 1;
   min-width: 0;
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
+  padding: 7px 10px;
+  border: 1px dashed color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text);
   font-size: 12px;
   outline: none;
 }
-.todo-new-input:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.todo-new-input:focus { border-style: solid; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .todo-new-input::placeholder { color: var(--text-dim); }
 
 .todo-new-add {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text-muted);
   cursor: pointer;
@@ -326,8 +335,27 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-new-add:disabled { opacity: 0.4; cursor: default; }
 .todo-new-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+.todo-search-row {
+  padding: 0 14px 8px;
+  flex-shrink: 0;
+}
+
+.todo-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+  outline: none;
+}
+.todo-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.todo-search::placeholder { color: var(--text-dim); }
+
 .todo-error {
-  margin: 6px 14px 0;
+  margin: 0 14px 6px;
   padding: 5px 8px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--error) 10%, var(--bg));
@@ -337,57 +365,66 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 }
 
 .todo-empty {
-  padding: 24px 14px;
+  padding: 40px 14px;
   text-align: center;
   color: var(--text-dim);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .todo-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 8px 14px;
+  padding: 0 8px 16px;
 }
 
-.todo-section { margin-top: 8px; }
+.todo-section { margin-top: 10px; }
 .todo-section:first-child { margin-top: 2px; }
 
+/* focudo's section head: tiny bold letter-spaced label. */
 .todo-section-head {
   display: flex;
   align-items: baseline;
   gap: 5px;
   margin: 0;
-  padding: 4px 6px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 2px 6px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.todo-section.is-in_progress .todo-section-label { color: var(--accent); }
-.todo-section.is-todo .todo-section-label { color: var(--text-muted); }
+.todo-section.is-in_progress .todo-section-label { color: var(--warning); }
+.todo-section.is-todo .todo-section-label { color: var(--text-dim); }
 .todo-section.is-done .todo-section-label { color: var(--text-dim); }
-.todo-section-count { color: var(--text-dim); font-weight: 400; }
+.todo-section-count { color: var(--text-dim); font-weight: 400; letter-spacing: 0; text-transform: none; }
 
 .todo-row {
-  border-radius: 8px;
   transition: background 120ms ease;
 }
-.todo-row:hover { background: var(--bg-hover); }
-.todo-row.is-expanded { background: var(--bg-hover); }
-
 .todo-line {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 6px;
-  min-height: 30px;
+  gap: 8px;
+  padding: 8px 6px;
+  min-height: 32px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
+.todo-row:last-child .todo-line { border-bottom-color: transparent; }
+.todo-row:hover { background: var(--bg-hover); }
+.todo-row.is-expanded {
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-hover));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 8px;
+}
+.todo-row.is-expanded .todo-line { border-bottom-color: transparent; }
 
-/* The status dot: click cycles 待办 → 进行中 → 已完成. */
+/* The status dot: click cycles 待办 → 进行中 → 已完成; focudo's hollow /
+   yellow / green states. */
 .todo-dot {
   flex-shrink: 0;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   padding: 0;
   border: 1.5px solid var(--text-dim);
   border-radius: 50%;
@@ -395,9 +432,9 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease;
 }
-.todo-dot.is-todo { border-color: var(--text-dim); }
-.todo-dot.is-in_progress { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 30%, transparent); }
-.todo-dot.is-done { border-color: var(--success, var(--accent)); background: var(--success, var(--accent)); }
+.todo-dot.is-todo:hover { border-color: var(--text); }
+.todo-dot.is-in_progress { border-color: color-mix(in srgb, var(--warning) 70%, transparent); background: var(--warning); }
+.todo-dot.is-done { border-color: color-mix(in srgb, var(--success) 70%, transparent); background: var(--success); }
 .todo-dot:hover { border-color: var(--text); }
 .todo-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -408,7 +445,7 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
   border: none;
   background: none;
   color: var(--text);
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
@@ -419,15 +456,19 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 
 .todo-urgency-mark { flex-shrink: 0; font-size: 11px; line-height: 1; }
-.todo-urgency-mark.u1 { color: var(--warning, #f59e0b); }
-.todo-urgency-mark.u2 { color: var(--error); }
+.todo-urgency-mark.u1 { filter: saturate(1.2); }
+.todo-urgency-mark.u2 { color: var(--error); animation: todo-urgency-pulse 1.2s ease-in-out infinite; }
+@keyframes todo-urgency-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.25); }
+}
 
 .todo-due {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-dim);
 }
-.todo-due.is-overdue { color: var(--error); }
+.todo-due.is-overdue { color: var(--error); font-weight: 600; }
 
 .todo-project {
   flex-shrink: 0;
@@ -465,133 +506,6 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
   .todo-remove { opacity: 0.6; }
 }
 
-/* The expanded task's editor. */
-.todo-editor {
-  padding: 2px 8px 10px 25px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.todo-editor-title {
-  width: 100%;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-  outline: none;
-  box-sizing: border-box;
-}
-.todo-editor-title:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-
-.todo-editor-detail {
-  width: 100%;
-  min-height: 64px;
-  resize: vertical;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.5;
-  outline: none;
-  box-sizing: border-box;
-  font-family: inherit;
-}
-.todo-editor-detail:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-.todo-editor-detail::placeholder { color: var(--text-dim); }
-
-.todo-editor-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.todo-editor-field {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.todo-editor-field input[type="date"] {
-  padding: 3px 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 11px;
-  outline: none;
-}
-.todo-editor-field input[type="date"]:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-
-.todo-urgency {
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: none;
-  color: var(--text-dim);
-  font-size: 11px;
-  cursor: pointer;
-}
-.todo-urgency:hover { color: var(--text); background: var(--bg-hover); }
-.todo-urgency.is-active { border-color: color-mix(in srgb, var(--warning, #f59e0b) 60%, var(--border)); color: var(--warning, #f59e0b); background: color-mix(in srgb, var(--warning, #f59e0b) 10%, var(--bg)); }
-.todo-urgency.is-quiet { opacity: 0.45; }
-.todo-urgency:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-.todo-editor-saved {
-  font-size: 10.5px;
-  color: var(--success, var(--accent));
-  min-width: 32px;
-}
-
-.todo-editor-delete {
-  margin-left: auto;
-  padding: 3px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: none;
-  color: var(--text-dim);
-  font-size: 11px;
-  cursor: pointer;
-}
-.todo-editor-delete:hover { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--border)); }
-.todo-editor-delete:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .todo-row,
-  .todo-dot,
-  .todo-remove { transition: none; }
-}
-
-/* ---- Search row, drop tail, dialogs ---- */
-
-.todo-search-row {
-  padding: 2px 14px 0;
-  flex-shrink: 0;
-}
-
-.todo-search {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 4px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 11px;
-  outline: none;
-}
-.todo-search:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-.todo-search::placeholder { color: var(--text-dim); }
-
 .todo-drop-tail {
   height: 10px;
   margin: 0 4px;
@@ -607,7 +521,384 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-row.is-drop-before { box-shadow: inset 0 2px 0 var(--accent); }
 .todo-row.is-hit .todo-title { text-decoration: underline dotted; text-underline-offset: 2px; }
 
-/* Dialogs (group rename / delete), overlays inside the panel. */
+/* ---- Detail card (Indicatorlight's fd-detail) ---- */
+.todo-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 8px 8px 12px;
+  min-width: 0;
+}
+
+.todo-detail-title {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+.todo-detail-title:hover { border-color: var(--border); }
+.todo-detail-title:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+
+.todo-detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* focudo's segmented status switch. */
+.todo-status-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-panel) 60%, var(--bg));
+}
+.todo-status-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.todo-status-opt i { font-style: normal; font-size: 10px; }
+.todo-status-opt:hover { color: var(--text); background: var(--bg-hover); }
+.todo-status-opt.on.is-todo { background: var(--bg-selected-row, var(--bg-hover)); color: var(--text); font-weight: 600; }
+.todo-status-opt.on.is-in_progress { background: color-mix(in srgb, var(--warning) 80%, var(--bg)); color: var(--bg); font-weight: 600; }
+.todo-status-opt.on.is-done { background: var(--success); color: var(--bg); font-weight: 600; }
+
+.todo-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+  white-space: nowrap;
+}
+.todo-tool-btn:hover { background: var(--bg-hover); color: var(--text); }
+.todo-tool-btn:disabled { opacity: 0.6; cursor: default; }
+.todo-tool-btn:disabled:hover { background: transparent; color: var(--text-dim); }
+.todo-tool-btn.is-danger:hover { background: color-mix(in srgb, var(--error) 12%, var(--bg-hover)); color: var(--error); }
+
+/* The meta card: urgency and due date in one bordered rounded box. */
+.todo-detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-panel) 55%, var(--bg));
+}
+.todo-detail-meta.is-done { opacity: 0.65; }
+
+.todo-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.todo-meta-label {
+  flex-shrink: 0;
+  width: 66px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.todo-meta-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.todo-meta-field input[type="date"] {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  min-width: 0;
+  outline: none;
+}
+.todo-meta-field input[type="date"]:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.todo-meta-row.is-overdue input[type="date"] { border-color: var(--error); }
+
+.todo-due-hint {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+.todo-meta-row.is-overdue .todo-due-hint { color: var(--error); font-weight: 600; }
+
+/* focudo's segmented urgency switch. */
+.todo-urgency-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.todo-urgency-opt {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.todo-urgency-opt:hover { background: var(--bg-hover); color: var(--text); }
+.todo-urgency-opt.on.is-u0 { background: var(--bg-selected-row, var(--bg-hover)); color: var(--text); font-weight: 600; }
+.todo-urgency-opt.on.is-u1 { background: color-mix(in srgb, var(--warning) 18%, var(--bg)); color: var(--warning); font-weight: 600; }
+.todo-urgency-opt.on.is-u2 { background: color-mix(in srgb, var(--error) 14%, var(--bg)); color: var(--error); font-weight: 600; }
+
+/* Attachment strip. */
+.todo-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.todo-attachments-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.todo-attachments-head .todo-meta-label { width: auto; }
+
+.todo-attach-error {
+  font-size: 11px;
+  color: var(--error);
+}
+
+.todo-attach-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.todo-attach-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  min-width: 0;
+}
+
+.todo-attach-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+.todo-attach-name:hover { color: var(--accent); text-decoration: underline; }
+
+.todo-attach-size {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+
+.todo-attach-remove {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.todo-attach-remove:hover { color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--bg-hover)); }
+.todo-attach-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Notes + rich editor (focudo's fd-editor). */
+.todo-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 160px;
+  flex: 1;
+}
+
+.todo-detail-body-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  padding: 0 2px;
+}
+
+.todo-save-state {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 11px;
+  color: var(--success);
+}
+
+.todo-rte {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.todo-rte:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+
+.todo-rte-toolbar {
+  display: flex;
+  align-items: center;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 60%, var(--bg));
+  flex-shrink: 0;
+}
+
+.todo-rte-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-wrap: wrap;
+}
+
+.todo-rte-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 2px 6px;
+  cursor: pointer;
+  border-radius: 4px;
+  min-width: 22px;
+}
+.todo-rte-btn:hover { background: var(--bg-hover); color: var(--text); }
+.todo-rte-btn.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+
+.todo-rte-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 3px;
+}
+
+.todo-rte-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The ProseMirror content itself (the class lands on .ProseMirror). */
+.todo-rte-content {
+  min-height: 120px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text);
+  outline: none;
+}
+.todo-rte-content p { margin: 0 0 6px; }
+.todo-rte-content p:last-child { margin-bottom: 0; }
+.todo-rte-content h2 { font-size: 14.5px; margin: 10px 0 6px; }
+.todo-rte-content h3 { font-size: 13px; margin: 8px 0 5px; }
+.todo-rte-content ul, .todo-rte-content ol { margin: 4px 0 6px; padding-left: 20px; }
+.todo-rte-content blockquote {
+  border-left: 3px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  margin: 6px 0;
+  padding: 2px 12px;
+  color: var(--text-muted);
+}
+.todo-rte-content pre {
+  background: color-mix(in srgb, var(--bg-panel) 70%, var(--bg));
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-x: auto;
+  margin: 6px 0;
+}
+.todo-rte-content code {
+  background: color-mix(in srgb, var(--bg-panel) 70%, var(--bg));
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.todo-rte-content img {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 4px 0;
+}
+.todo-rte-content ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 4px;
+}
+.todo-rte-content ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.todo-rte-content ul[data-type="taskList"] li > label { flex-shrink: 0; margin-top: 3px; }
+.todo-rte-content ul[data-type="taskList"] li[data-checked="true"] > div { color: var(--text-dim); text-decoration: line-through; }
+.todo-rte-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--text-dim);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+/* ---- Dialogs (group rename / delete), overlays inside the panel. ---- */
 .todo-mask {
   position: absolute;
   inset: 0;
@@ -690,5 +981,14 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-dialog-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 @media (max-width: 480px) {
-  .todo-groups { width: 132px; }
+  .todo-groups { width: 136px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .todo-row,
+  .todo-dot,
+  .todo-remove,
+  .todo-group-tools,
+  .todo-group-item,
+  .todo-urgency-mark.u2 { animation: none; transition: none; }
 }

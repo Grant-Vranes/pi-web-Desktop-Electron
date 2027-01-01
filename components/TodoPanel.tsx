@@ -1,10 +1,17 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import ImageExtension from "@tiptap/extension-image";
+import Placeholder from "@tiptap/extension-placeholder";
+import TaskList from "@tiptap/extension-task-list";
+import TaskItem from "@tiptap/extension-task-item";
 import { useI18n } from "@/hooks/useI18n";
 import { useTodos } from "@/hooks/useTodos";
 import {
   TODO_URGENCIES,
+  type TodoAttachment,
   type TodoGroup,
   type TodoStatus,
   type TodoTask,
@@ -82,25 +89,121 @@ const StatusDot = memo(function StatusDot({ status, onCycle }: {
   );
 });
 
-/** One task's inline editor: title, notes, due date and urgency. Notes save
- *  debounced; everything else saves on commit. */
-function TaskEditor({ task, onUpdate, onDelete }: {
-  task: TodoTask;
-  onUpdate: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
-  onDelete: () => void;
+/** The detail is the editor's HTML; legacy plain text (anything not starting
+ *  with "<", as Indicatorlight's convention) renders as paragraphs. */
+function detailToHtml(detail: string): string {
+  const text = detail.trim();
+  if (!text) return "";
+  if (text.startsWith("<")) return text;
+  const escaped = text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return escaped.split(/\n/).map((line) => `<p>${line || "<br>"}</p>`).join("");
+}
+
+/** A pasted/dropped image file as an inline data URL. Small images keep their
+ *  own bytes; bigger ones are downscaled and re-encoded, so a few screenshots
+ *  cannot blow the store's cap (Indicatorlight embeds as-is; we protect the
+ *  JSON file it lives in). */
+async function imageToDataUrl(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+  if (dataUrl.length <= 300 * 1024) return dataUrl;
+  try {
+    const image = document.createElement("img");
+    const loaded = new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = reject;
+    });
+    image.src = dataUrl;
+    await loaded;
+    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return dataUrl;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const compressed = canvas.toDataURL("image/jpeg", 0.85);
+    return compressed.length < dataUrl.length ? compressed : dataUrl;
+  } catch {
+    return dataUrl;
+  }
+}
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const STATUS_ICON: Record<TodoStatus, string> = { todo: "○", in_progress: "▶", done: "✓" };
+
+/** The rich editor's toolbar, the same actions as Indicatorlight's: text
+ *  marks, headings, lists, quote, code block, image, undo/redo. */
+function EditorToolbar({ editor, imageInputRef }: {
+  editor: Editor | null;
+  imageInputRef: RefObject<HTMLInputElement | null>;
 }) {
   const { t } = useI18n();
+  if (!editor) return <div className="todo-rte-toolbar" />;
+  const btn = (active: boolean) => `todo-rte-btn${active ? " on" : ""}`;
+  return (
+    <div className="todo-rte-toolbar">
+      <div className="todo-rte-actions">
+        <button type="button" title={t("todos.ttBold")} aria-label={t("todos.ttBold")} className={btn(editor.isActive("bold"))} onClick={() => editor.chain().focus().toggleBold().run()}><b>B</b></button>
+        <button type="button" title={t("todos.ttItalic")} aria-label={t("todos.ttItalic")} className={btn(editor.isActive("italic"))} onClick={() => editor.chain().focus().toggleItalic().run()}><i>I</i></button>
+        <button type="button" title={t("todos.ttStrike")} aria-label={t("todos.ttStrike")} className={btn(editor.isActive("strike"))} onClick={() => editor.chain().focus().toggleStrike().run()}><s>S</s></button>
+        <button type="button" title={t("todos.ttCode")} aria-label={t("todos.ttCode")} className={btn(editor.isActive("code"))} onClick={() => editor.chain().focus().toggleCode().run()}>{"‹›"}</button>
+        <span className="todo-rte-sep" />
+        <button type="button" title={t("todos.ttHeading")} aria-label={t("todos.ttHeading")} className={btn(editor.isActive("heading", { level: 2 }))} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>H2</button>
+        <button type="button" title={t("todos.ttHeading")} aria-label={t("todos.ttHeading")} className={btn(editor.isActive("heading", { level: 3 }))} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}>H3</button>
+        <span className="todo-rte-sep" />
+        <button type="button" title={t("todos.ttBulletList")} aria-label={t("todos.ttBulletList")} className={btn(editor.isActive("bulletList"))} onClick={() => editor.chain().focus().toggleBulletList().run()}>•</button>
+        <button type="button" title={t("todos.ttOrderedList")} aria-label={t("todos.ttOrderedList")} className={btn(editor.isActive("orderedList"))} onClick={() => editor.chain().focus().toggleOrderedList().run()}>1.</button>
+        <button type="button" title={t("todos.ttTaskList")} aria-label={t("todos.ttTaskList")} className={btn(editor.isActive("taskList"))} onClick={() => editor.chain().focus().toggleTaskList().run()}>☑</button>
+        <button type="button" title={t("todos.ttQuote")} aria-label={t("todos.ttQuote")} className={btn(editor.isActive("blockquote"))} onClick={() => editor.chain().focus().toggleBlockquote().run()}>❝</button>
+        <button type="button" title={t("todos.ttCodeBlock")} aria-label={t("todos.ttCodeBlock")} className={btn(editor.isActive("codeBlock"))} onClick={() => editor.chain().focus().toggleCodeBlock().run()}>{"{ }"}</button>
+        <span className="todo-rte-sep" />
+        <button type="button" title={t("todos.ttImage")} aria-label={t("todos.ttImage")} onClick={() => imageInputRef.current?.click()}>🖼</button>
+        <span className="todo-rte-sep" />
+        <button type="button" title={t("todos.ttUndo")} aria-label={t("todos.ttUndo")} onClick={() => editor.chain().focus().undo().run()}>↩</button>
+        <button type="button" title={t("todos.ttRedo")} aria-label={t("todos.ttRedo")} onClick={() => editor.chain().focus().redo().run()}>↪</button>
+      </div>
+    </div>
+  );
+}
+
+/** The expanded task's detail card, laid out like Indicatorlight's detail
+ *  panel: title, a status switch, a meta card (urgency, due date), the
+ *  attachment strip, and the rich editor. Notes save debounced; images
+ *  pasted or dropped into the editor embed inline as base64. */
+function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
+  task: TodoTask;
+  onPatch: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
+  onDelete: () => void;
+  onCycleStatus: (status: TodoStatus) => void;
+  /** Refetches after the attachments route wrote new metadata. */
+  reload: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const { mutate } = useTodos();
   const [titleDraft, setTitleDraft] = useState(task.title);
-  const [detailDraft, setDetailDraft] = useState(task.detail);
   const [saved, setSaved] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const detailTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
-  // The drafts follow a different task only when the panel re-uses this editor
+  // The drafts follow a different task only when the panel re-uses this detail
   // for another row; the open one keeps its text while the user types.
   useEffect(() => {
     setTitleDraft(task.title);
-    setDetailDraft(task.detail);
   }, [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => {
@@ -116,7 +219,7 @@ function TaskEditor({ task, onUpdate, onDelete }: {
 
   const commitTitle = () => {
     const trimmed = titleDraft.trim();
-    if (trimmed && trimmed !== task.title) onUpdate({ title: trimmed });
+    if (trimmed && trimmed !== task.title) onPatch({ title: trimmed });
     else setTitleDraft(task.title);
   };
 
@@ -124,69 +227,232 @@ function TaskEditor({ task, onUpdate, onDelete }: {
     if (detailTimer.current) clearTimeout(detailTimer.current);
     detailTimer.current = setTimeout(() => {
       if (detail !== task.detail) {
-        onUpdate({ detail });
+        onPatch({ detail });
         flashSaved();
       }
     }, 500);
   };
 
+  const editor = useEditor({
+    extensions: [
+      StarterKit,
+      ImageExtension.configure({ allowBase64: true }),
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Placeholder.configure({ placeholder: t("todos.detailPlaceholder") }),
+    ],
+    content: detailToHtml(task.detail),
+    editorProps: {
+      attributes: { class: "todo-rte-content" },
+    },
+    onUpdate: ({ editor: instance }) => saveDetail(instance.getHTML()),
+  });
+
+  // Paste or drop an image file → inline base64, as Indicatorlight does. The
+  // handlers sit on the editor's wrapper (React events), so no ProseMirror
+  // view typing is needed; a truthy return lets the caller preventDefault.
+  const handleImageFiles = (files: FileList | null | undefined): boolean => {
+    if (!files || files.length === 0 || !editor) return false;
+    const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
+    if (images.length === 0) return false;
+    void (async () => {
+      for (const file of images) {
+        try {
+          const src = await imageToDataUrl(file);
+          editor.chain().focus().setImage({ src }).run();
+        } catch { /* one bad image should not stop the rest */ }
+      }
+    })();
+    return true;
+  };
+
+  // An external change of the same task (a status flip elsewhere) must not
+  // clobber the editor while the user types; a different task re-seeds it.
+  useEffect(() => {
+    if (!editor) return;
+    const incoming = detailToHtml(task.detail);
+    if (editor.getHTML() !== incoming) {
+      editor.commands.setContent(incoming, { emitUpdate: false });
+    }
+  }, [task.id, editor]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const uploadFiles = async (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const form = new FormData();
+      form.append("taskId", task.id);
+      for (const file of Array.from(list)) form.append("files", file);
+      const response = await fetch("/api/todos/attachments", { method: "POST", body: form });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        setUploadError(body?.error ?? t("todos.uploadFailed"));
+        return;
+      }
+      await reload();
+    } catch {
+      setUploadError(t("todos.uploadFailed"));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const removeAttachment = (attachment: TodoAttachment) => {
+    void mutate({ action: "delete-attachment", taskId: task.id, attachmentId: attachment.id });
+  };
+
+  const overdue = task.status !== "done" && task.dueDate !== null && task.dueDate < localToday();
+
   return (
-    <div className="todo-editor">
+    <div className="todo-detail">
       <input
-        className="todo-editor-title"
+        className="todo-detail-title"
         value={titleDraft}
+        placeholder={t("todos.title")}
         maxLength={200}
         onChange={(event) => setTitleDraft(event.target.value)}
         onBlur={commitTitle}
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
             (event.target as HTMLInputElement).blur();
           }
         }}
       />
-      <textarea
-        className="todo-editor-detail"
-        value={detailDraft}
-        placeholder={t("todos.detailPlaceholder")}
-        rows={4}
-        onChange={(event) => {
-          setDetailDraft(event.target.value);
-          saveDetail(event.target.value);
-        }}
-      />
-      <div className="todo-editor-row">
-        <label className="todo-editor-field">
-          <span>{t("todos.dueDate")}</span>
-          <input
-            type="date"
-            value={task.dueDate ?? ""}
-            onChange={(event) => onUpdate({ dueDate: event.target.value || null })}
-          />
-        </label>
-        <div className="todo-editor-field" role="group" aria-label={t("todos.urgency")}>
-          {TODO_URGENCIES.map((level) => (
+      <div className="todo-detail-toolbar">
+        <div className="todo-status-switch" role="group" aria-label={t("todos.title")}>
+          {(["todo", "in_progress", "done"] as TodoStatus[]).map((status) => (
             <button
-              key={level}
+              key={status}
               type="button"
-              className={`todo-urgency${task.urgency === level ? " is-active" : ""}${level === 0 && task.urgency !== 0 ? " is-quiet" : ""}`}
-              title={level === 0 ? t("todos.urgencyNormal") : level === 1 ? t("todos.urgencyUrgent") : t("todos.urgencyVeryUrgent")}
-              onClick={() => task.urgency !== level && onUpdate({ urgency: level })}
+              className={`todo-status-opt is-${status}${task.status === status ? " on" : ""}`}
+              onClick={() => task.status !== status && onCycleStatus(status)}
             >
-              {level === 0 ? "·" : URGENCY_ICON[level]}
+              <i>{STATUS_ICON[status]}</i>{t(status === "todo" ? "todos.statusTodo" : status === "in_progress" ? "todos.statusInProgress" : "todos.statusDone")}
             </button>
           ))}
         </div>
-        <span className="todo-editor-saved" role="status">{saved ? t("todos.saved") : ""}</span>
-        <button type="button" className="todo-editor-delete" onClick={onDelete}>
-          {t("todos.delete")}
+        <button type="button" className="todo-tool-btn is-danger" title={t("todos.delete")} onClick={onDelete}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
         </button>
+      </div>
+      <div className={`todo-detail-meta${task.status === "done" ? " is-done" : ""}`}>
+        <div className="todo-meta-row">
+          <span className="todo-meta-label">🚦 {t("todos.urgency")}</span>
+          <div className="todo-urgency-switch" role="group" aria-label={t("todos.urgency")}>
+            {TODO_URGENCIES.map((level) => (
+              <button
+                key={level}
+                type="button"
+                className={`todo-urgency-opt is-u${level}${task.urgency === level ? " on" : ""}`}
+                onClick={() => task.urgency !== level && onPatch({ urgency: level })}
+              >
+                {level === 0 ? t("todos.urgencyNormal") : URGENCY_ICON[level]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={`todo-meta-row${overdue ? " is-overdue" : ""}`}>
+          <span className="todo-meta-label">📅 {t("todos.dueDate")}</span>
+          <div className="todo-meta-field">
+            <input
+              type="date"
+              value={task.dueDate ?? ""}
+              onChange={(event) => onPatch({ dueDate: event.target.value || null })}
+            />
+            {task.dueDate && <span className="todo-due-hint">{fmtDue(task.dueDate, t)}</span>}
+          </div>
+        </div>
+      </div>
+      <div className="todo-attachments">
+        <div className="todo-attachments-head">
+          <span className="todo-meta-label">📎 {t("todos.attachments")}{task.attachments.length > 0 ? ` · ${task.attachments.length}` : ""}</span>
+          <button
+            type="button"
+            className="todo-tool-btn"
+            disabled={uploading}
+            onClick={() => attachInputRef.current?.click()}
+          >
+            ＋ {uploading ? t("todos.uploading") : t("todos.addAttachment")}
+          </button>
+        </div>
+        {uploadError && <div className="todo-attach-error" role="alert">{uploadError}</div>}
+        {task.attachments.length > 0 && (
+          <ul className="todo-attach-list">
+            {task.attachments.map((attachment) => (
+              <li key={attachment.id} className="todo-attach-item">
+                <a
+                  className="todo-attach-name"
+                  href={`/api/todos/attachments/${attachment.id}?download=1`}
+                  title={`${attachment.name} · ${formatBytes(attachment.size)}`}
+                >
+                  {attachment.name}
+                </a>
+                <span className="todo-attach-size">{formatBytes(attachment.size)}</span>
+                <button
+                  type="button"
+                  className="todo-attach-remove"
+                  aria-label={t("todos.removeAttachment")}
+                  title={t("todos.removeAttachment")}
+                  onClick={() => removeAttachment(attachment)}
+                >
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><line x1="2" y1="2" x2="8" y2="8" /><line x1="8" y1="2" x2="2" y2="8" /></svg>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <input
+          ref={attachInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            void uploadFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
+      </div>
+      <div className="todo-detail-body">
+        <div className="todo-detail-body-head">
+          <span>{t("todos.notes")}</span>
+          <span className="todo-save-state" role="status">{saved ? t("todos.saved") : ""}</span>
+        </div>
+        <div className="todo-rte"
+          onPaste={(event) => { if (handleImageFiles(event.clipboardData?.files)) event.preventDefault(); }}
+          onDrop={(event) => { if (handleImageFiles(event.dataTransfer?.files)) event.preventDefault(); }}
+        >
+          <EditorToolbar editor={editor} imageInputRef={imageInputRef} />
+          <EditorContent editor={editor} className="todo-rte-body" />
+        </div>
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            const files = event.target.files;
+            if (files && editor) {
+              void (async () => {
+                for (const file of Array.from(files)) {
+                  try {
+                    const src = await imageToDataUrl(file);
+                    editor.chain().focus().setImage({ src }).run();
+                  } catch { /* skip the one that failed */ }
+                }
+              })();
+            }
+            event.target.value = "";
+          }}
+        />
       </div>
     </div>
   );
 }
 
-const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragging, onCycle, onToggle, onUpdate, onDelete, onDragStart, onDragEnd, onDropBefore }: {
+const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragging, onCycle, onToggle, onPatch, onDelete, onSetStatus, reload, onDragStart, onDragEnd, onDropBefore }: {
   task: TodoTask;
   expanded: boolean;
   today: string;
@@ -195,8 +461,11 @@ const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragg
   dragging: boolean;
   onCycle: () => void;
   onToggle: () => void;
-  onUpdate: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
+  onPatch: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
   onDelete: () => void;
+  /** The detail card's status switch sets an exact status. */
+  onSetStatus: (status: TodoStatus) => void;
+  reload: () => Promise<void>;
   onDragStart: () => void;
   onDragEnd: () => void;
   onDropBefore: () => void;
@@ -250,7 +519,15 @@ const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragg
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
         </button>
       </div>
-      {expanded && <TaskEditor task={task} onUpdate={onUpdate} onDelete={onDelete} />}
+      {expanded && (
+        <TodoDetail
+          task={task}
+          onPatch={onPatch}
+          onDelete={onDelete}
+          onCycleStatus={onSetStatus}
+          reload={reload}
+        />
+      )}
     </div>
   );
 });
@@ -496,7 +773,7 @@ export function TodoPanel({ projectKey, projectName, projectRoot, allProjects, p
   onClose?: () => void;
 }) {
   const { t } = useI18n();
-  const { groups, error, busy, mutate } = useTodos();
+  const { groups, error, busy, mutate, reload } = useTodos();
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -724,8 +1001,10 @@ export function TodoPanel({ projectKey, projectName, projectRoot, allProjects, p
                       dragging={dragTaskId === task.id}
                       onCycle={() => cycleStatus(task)}
                       onToggle={() => setExpandedId((current) => (current === task.id ? null : task.id))}
-                      onUpdate={(patch) => void mutate({ action: "update-task", id: task.id, patch })}
+                      onPatch={(patch) => void mutate({ action: "update-task", id: task.id, patch })}
                       onDelete={() => void mutate({ action: "delete-task", id: task.id })}
+                      onSetStatus={(status) => void mutate({ action: "update-task", id: task.id, patch: { status } })}
+                      reload={reload}
                       onDragStart={() => setDragTaskId(task.id)}
                       onDragEnd={() => setDragTaskId(null)}
                       onDropBefore={() => {

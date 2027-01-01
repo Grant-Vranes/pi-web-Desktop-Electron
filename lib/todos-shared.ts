@@ -25,12 +25,21 @@ export const MAX_TASKS_PER_GROUP = 500;
 export const MAX_GROUP_NAME_LENGTH = 80;
 /** Cap for a task's title, in code points. */
 export const MAX_TITLE_LENGTH = 200;
-/** Cap for a task's detail text, in code points. */
-export const MAX_DETAIL_LENGTH = 10000;
+/** Cap for a task's detail text, in code points. The detail is the editor's
+ *  HTML (or legacy plain text), and pasted images ride inline as base64, so
+ *  this is two orders above the old plain-text cap. */
+export const MAX_DETAIL_LENGTH = 200000;
 /** Cap for a project root path stored on a group, in UTF-8 bytes. */
 export const MAX_PROJECT_ROOT_BYTES = 1024;
-/** The whole file may not exceed this, as UTF-8 JSON. */
-export const TODOS_MAX_BYTES = 2 * 1024 * 1024;
+/** The whole file may not exceed this, as UTF-8 JSON: inline images ride in
+ *  the detail HTML, so the old 2 MiB cap would reject a few screenshots. */
+export const TODOS_MAX_BYTES = 8 * 1024 * 1024;
+/** At most this many attachments on one task. */
+export const MAX_ATTACHMENTS_PER_TASK = 20;
+/** One attachment file may not exceed this. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** Cap for an attachment's stored display name, in code points. */
+export const MAX_ATTACHMENT_NAME_LENGTH = 200;
 
 export type TodoStatus = "todo" | "in_progress" | "done";
 export const TODO_STATUSES: readonly TodoStatus[] = ["todo", "in_progress", "done"];
@@ -39,12 +48,24 @@ export const TODO_STATUSES: readonly TodoStatus[] = ["todo", "in_progress", "don
 export type TodoUrgency = 0 | 1 | 2;
 export const TODO_URGENCIES: readonly TodoUrgency[] = [0, 1, 2];
 
+export interface TodoAttachment {
+  /** A UUID; the file lives on disk under this id, never under the name. */
+  id: string;
+  /** The display name at upload time, path separators stripped. */
+  name: string;
+  size: number;
+  /** MIME type at upload time; empty string when unknown. */
+  type: string;
+}
+
 export interface TodoTask {
   /** A UUID the server mints. */
   id: string;
   /** The group holding the task; always a group of the same file. */
   groupId: string;
   title: string;
+  /** The editor's HTML, or legacy plain text (anything not starting with "<").
+   *  Pasted/dropped images ride inline as base64, as Indicatorlight does. */
   detail: string;
   status: TodoStatus;
   urgency: TodoUrgency;
@@ -53,6 +74,8 @@ export interface TodoTask {
   dueDate: string | null;
   /** Order inside the group, ascending; ties by createdAt. */
   sortOrder: number;
+  /** Non-image files attached to the task; files on disk, metadata here. */
+  attachments: TodoAttachment[];
   createdAt: number;
   updatedAt: number;
   /** Set when status last became "done"; cleared otherwise. */
@@ -147,6 +170,13 @@ function normalizeTask(value: unknown, groupId: string): TodoTask | null {
   const updatedAt = cleanTimestamp(value.updatedAt) ?? createdAt;
   const doneAt = cleanTimestamp(value.doneAt) ?? (status === "done" ? updatedAt : null);
   const sortOrder = cleanTimestamp(value.sortOrder) ?? 0;
+  const attachments: TodoAttachment[] = [];
+  if (Array.isArray(value.attachments)) {
+    for (const entry of value.attachments.slice(0, MAX_ATTACHMENTS_PER_TASK)) {
+      const attachment = normalizeAttachment(entry);
+      if (attachment) attachments.push(attachment);
+    }
+  }
   return {
     id: value.id,
     groupId,
@@ -156,10 +186,35 @@ function normalizeTask(value: unknown, groupId: string): TodoTask | null {
     urgency,
     dueDate,
     sortOrder,
+    attachments,
     createdAt,
     updatedAt,
     doneAt,
   };
+}
+
+function normalizeAttachment(value: unknown): TodoAttachment | null {
+  if (!isRecord(value)) return null;
+  if (!isUuid(value.id)) return null;
+  // The display name never carries a path or a control character: the file on
+  // disk lives under the id alone, and the name is a label only.
+  const name = cleanAttachmentName(value.name);
+  if (!name) return null;
+  const size = cleanTimestamp(value.size);
+  if (size === undefined || size === null) return null;
+  const type = typeof value.type === "string" && /^[\w.+-]+\/[\w.+*-]+(\s*;\s*[\w=-]+)*$/.test(value.type)
+    ? value.type.slice(0, 100)
+    : "";
+  return { id: value.id, name, size, type };
+}
+
+function cleanAttachmentName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const safe = trimmed.replace(/[\\/\u0000-\u001f\u007f]/g, "").trim();
+  if (!safe || codePoints(safe) > MAX_ATTACHMENT_NAME_LENGTH) return null;
+  return safe;
 }
 
 function normalizeGroup(value: unknown): TodoGroup | null {
@@ -344,6 +399,19 @@ export interface TodoClearDoneRequest {
   groupId?: string;
 }
 
+/** Metadata for one file already written to the attachments dir by the upload route. */
+export interface TodoAddAttachmentRequest {
+  action: "add-attachment";
+  taskId: string;
+  attachment: TodoAttachment;
+}
+
+export interface TodoDeleteAttachmentRequest {
+  action: "delete-attachment";
+  taskId: string;
+  attachmentId: string;
+}
+
 export type TodoRequest =
   | TodoCreateGroupRequest
   | TodoRenameGroupRequest
@@ -353,7 +421,9 @@ export type TodoRequest =
   | TodoUpdateTaskRequest
   | TodoDeleteTaskRequest
   | TodoMoveTaskRequest
-  | TodoClearDoneRequest;
+  | TodoClearDoneRequest
+  | TodoAddAttachmentRequest
+  | TodoDeleteAttachmentRequest;
 
 export type TodoRequestParse =
   | { ok: true; request: TodoRequest }
@@ -499,6 +569,17 @@ export function parseTodoRequest(body: unknown): TodoRequestParse {
       if (body.groupId === undefined) return { ok: true, request: { action: "clear-done" } };
       if (!isUuid(body.groupId)) return { ok: false, error: "groupId must be a group id" };
       return { ok: true, request: { action: "clear-done", groupId: body.groupId } };
+    }
+    case "add-attachment": {
+      if (!isUuid(body.taskId)) return { ok: false, error: "A taskId is required" };
+      const attachment = normalizeAttachment(body.attachment);
+      if (!attachment) return { ok: false, error: "A valid attachment (id, name, size) is required" };
+      return { ok: true, request: { action: "add-attachment", taskId: body.taskId, attachment } };
+    }
+    case "delete-attachment": {
+      if (!isUuid(body.taskId)) return { ok: false, error: "A taskId is required" };
+      if (!isUuid(body.attachmentId)) return { ok: false, error: "An attachmentId is required" };
+      return { ok: true, request: { action: "delete-attachment", taskId: body.taskId, attachmentId: body.attachmentId } };
     }
     default:
       return { ok: false, error: "Unknown action" };
