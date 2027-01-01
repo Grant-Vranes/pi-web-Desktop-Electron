@@ -9,6 +9,7 @@ import "./sidebar-menu.css";
 import "./debug-panel.css";
 import "./system-panels.css";
 import "./session-info.css";
+import "./todo-panel.css";
 
 // Noto Sans Mono is self-hosted (see @font-face in app/globals.css) so the
 // build no longer needs to fetch from Google Fonts.

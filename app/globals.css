@@ -4262,6 +4262,33 @@ span.token.table {
   border: 1px dashed color-mix(in srgb, var(--border) 85%, transparent);
   border-radius: 9px;
 }
+/* The rail's global todo entry, below the tiles: the add button's box with a
+   solid border, so the two bottom buttons read as a pair without merging. */
+.project-rail-todos {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.project-rail-todos:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.project-rail-todos:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.project-rail.is-folder-drag .project-rail-todos {
+  opacity: 0.28;
+}
 /* Tile wraps a rail item + its hover tooltip. It is the positioning context
    for the right-side floating card. */
 .project-rail-tile {
@@ -4533,7 +4560,8 @@ span.token.table {
   .project-rail-item.is-drop-before::before,
   .project-rail-item.is-drop-after::before { animation: none; }
   .project-rail-item,
-  .project-rail-add { transition: none; }
+  .project-rail-add,
+  .project-rail-todos { transition: none; }
   .project-rail-tooltip,
   .project-rail-tooltip-dot { animation: none; }
 }

@@ -216,6 +216,10 @@ interface Props {
   hiddenFinishedSessionIds?: Set<string>;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
+  /** The sidebar's todo entries: null = the global view, a project = its own
+   *  todos. The rail's global button, each tooltip's button and the
+   *  conversations bar's button all land here. */
+  onOpenTodos?: (project: { key: string; name: string; root: string | null } | null) => void;
   /** The project-rail column grew/shrank; the shell widens the sidebar to
    *  match so the rail never squeezes the conversations area. */
   onRailWidthChange?: (width: number, previousWidth: number) => void;
@@ -631,7 +635,7 @@ export function sameIdsOr(previous: Set<string>, ids: readonly string[]): Set<st
   return previous;
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, onProjectDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, onFileMutation, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onRailWidthChange, visible = true }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, onProjectDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, onFileMutation, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, onOpenTodos, onRailWidthChange, visible = true }: Props) {
   const { t, locale } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [toast, setToast] = useState<SidebarToastData | null>(null);
@@ -1900,6 +1904,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         onDeleteProject={handleDeleteProject}
         projectAliases={projectAliases}
         onRenameProject={handleRenameProject}
+        onOpenAllTodos={onOpenTodos ? () => onOpenTodos(null) : undefined}
+        onOpenTodos={onOpenTodos ? (project) => onOpenTodos({ key: project.key, name: projectDisplayName(project.root, projectAliases[project.key]), root: project.root }) : undefined}
       />
       <div
         {...railResizer.separatorProps}
@@ -2219,6 +2225,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           t={t}
         />
         <div className="sidebar-section-actions">
+          {onOpenTodos && selectedProject && (
+            <ToolbarIconButton
+              onClick={() => onOpenTodos({ key: selectedProject.key, name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]), root: selectedProject.root })}
+              title={t("todos.projectTodos", { name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]) })}
+              color="var(--text-dim)"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" /><path d="m8 12 2.5 2.5L16 9" /></svg>
+            </ToolbarIconButton>
+          )}
           <button
             className="sidebar-new-session"
             onClick={handleNewSession}
@@ -2670,6 +2685,8 @@ function ProjectRail({
   onDeleteProject,
   projectAliases,
   onRenameProject,
+  onOpenAllTodos,
+  onOpenTodos,
 }: {
   projects: readonly ProjectSelection[];
   selectedProjectKey: string | null;
@@ -2694,6 +2711,10 @@ function ProjectRail({
   onDeleteProject?: (project: ProjectSelection) => Promise<ProjectDeleteOutcome>;
   projectAliases: ProjectAliasMap;
   onRenameProject: (project: ProjectSelection, name: string) => void;
+  /** The rail's global todo button below the tiles; absent when the shell cannot open todos. */
+  onOpenAllTodos?: () => void;
+  /** A tooltip's per-project todo button. */
+  onOpenTodos?: (project: ProjectSelection) => void;
 }) {
   const { t } = useI18n();
   const [draggingKey, setDraggingKey] = useState<string | null>(null);
@@ -2896,6 +2917,7 @@ function ProjectRail({
                   onDeleteProject={onDeleteProject}
                   displayName={name}
                   onRenameProject={onRenameProject}
+                  onOpenTodos={onOpenTodos}
                   onMouseEnter={cancelScheduledClose}
                   onMouseLeave={scheduleTooltipClose}
                 />
@@ -2926,6 +2948,12 @@ function ProjectRail({
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
         </button>
       ) : null}
+      <button type="button" className="project-rail-todos" onClick={() => onOpenAllTodos?.()} title={t("todos.openTodos")} aria-label={t("todos.openTodos")}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+          <path d="m8 12 2.5 2.5L16 9" />
+        </svg>
+      </button>
       <button type="button" className="project-rail-add" onClick={onAddProject} title={t("sidebar.selectProject")} aria-label={t("sidebar.selectProject")}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
       </button>
@@ -2984,6 +3012,7 @@ function ProjectRailTooltip({
   onDeleteProject,
   displayName,
   onRenameProject,
+  onOpenTodos,
   onMouseEnter,
   onMouseLeave,
 }: {
@@ -3002,6 +3031,8 @@ function ProjectRailTooltip({
   /** Alias-aware project name (matches the rail tile's monogram). */
   displayName: string;
   onRenameProject?: (project: ProjectSelection, name: string) => void;
+  /** The tooltip's per-project todo button. */
+  onOpenTodos?: (project: ProjectSelection) => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
 }) {
@@ -3172,6 +3203,21 @@ function ProjectRailTooltip({
           ) : (
             <>
               <span className="project-rail-tooltip-name" title={name}>{name}</span>
+              {onOpenTodos ? (
+                <button
+                  type="button"
+                  className="project-rail-tooltip-rename-btn"
+                  title={t("todos.projectTodos", { name })}
+                  aria-label={t("todos.projectTodos", { name })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenTodos(project);
+                    onClose();
+                  }}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" /><path d="m8 12 2.5 2.5L16 9" /></svg>
+                </button>
+              ) : null}
               {onRenameProject ? (
                 <button
                   type="button"

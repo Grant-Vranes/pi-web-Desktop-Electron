@@ -1,0 +1,376 @@
+import { mkdirSync, renameSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import lockfile from "proper-lockfile";
+import { writePrivateFileAtomicSync } from "./atomic-file";
+import { serializeByKey } from "./key-serializer";
+import { readRegularFileText } from "./regular-file";
+import { errorCode } from "./errors";
+import { errorMessage } from "./errors";
+import {
+  isTodoFileTooLarge,
+  MAX_GROUPS,
+  MAX_TASKS,
+  MAX_TASKS_PER_GROUP,
+  normalizeTodoFile,
+  type TodoFile,
+  type TodoGroup,
+  type TodoRequest,
+  type TodoTask,
+} from "./todos-shared";
+
+// The todo store (`pi-web-todos.json` beside pi's own files; the model and the
+// rules are in `lib/todos-shared.ts`). Groups hold tasks, and a group may be
+// bound to a project through the sidebar's workspace key. The file holds what
+// the user chose, so like the session UI state it is never rebuilt: writes are
+// serialized in-process, locked against other processes, replaced atomically,
+// and a file that cannot be parsed is set aside, never overwritten.
+
+export class TodosLockedError extends Error {
+  constructor(message = "Another process holds the todos lock") {
+    super(message);
+    this.name = "TodosLockedError";
+  }
+}
+
+export class TodosFullError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TodosFullError";
+  }
+}
+
+export class TodoMissingError extends Error {
+  constructor(message = "That group or task no longer exists") {
+    super(message);
+    this.name = "TodoMissingError";
+  }
+}
+
+const MAX_BYTES = 2 * 1024 * 1024;
+
+const LOCK_OPTIONS = {
+  realpath: false,
+  retries: { retries: 10, factor: 2, minTimeout: 20, maxTimeout: 500 },
+};
+
+// Route handlers are bundled separately and hot reload re-evaluates modules; globalThis keeps one queue per process.
+const QUEUE_KEY: symbol = Symbol.for("pi-web:todos-write-queue");
+
+interface CachedRead {
+  mtimeMs: number;
+  size: number;
+  ino: number;
+  file: TodoFile;
+}
+
+declare global {
+  var __piWebTodosCache: { reads: Map<string, CachedRead> } | undefined;
+}
+
+function cache(): { reads: Map<string, CachedRead> } {
+  return (globalThis.__piWebTodosCache ??= { reads: new Map() });
+}
+
+export function getTodosPath(agentDir = getAgentDir()): string {
+  return join(agentDir, "pi-web-todos.json");
+}
+
+function emptyFile(): TodoFile {
+  return { version: 2, groups: [] };
+}
+
+/**
+ * The file's groups through the stat-keyed cache. Missing reads as empty; a
+ * file that is not a regular one or is too large also reads as empty (warned),
+ * since the todos are a convenience, not a boundary the way session files are.
+ */
+function loadFile(path: string): TodoFile {
+  let stats;
+  try {
+    stats = statSync(path);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      cache().reads.delete(path);
+      return emptyFile();
+    }
+    throw error;
+  }
+  const cached = cache().reads.get(path);
+  // An atomic replace gives the file a new inode, so a write within the mtime's granularity is still seen.
+  if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size && cached.ino === stats.ino) {
+    return cached.file;
+  }
+  const text = readRegularFileText(path, MAX_BYTES);
+  if (text === undefined) {
+    cache().reads.delete(path);
+    return emptyFile();
+  }
+  let file: TodoFile;
+  if (isTodoFileTooLarge(text)) {
+    console.warn(`[pi-web] ${path} is over the todo store size limit; reading it as empty until the next change sets it aside`);
+    file = emptyFile();
+  } else {
+    file = normalizeTodoFile(JSON.parse(text));
+  }
+  cache().reads.set(path, { mtimeMs: stats.mtimeMs, size: stats.size, ino: stats.ino, file });
+  return file;
+}
+
+/** Never throws; missing/corrupt → empty (does not rewrite on read). */
+export function readTodos(path?: string): TodoGroup[] {
+  try {
+    return structuredClone(loadFile(path ?? getTodosPath()).groups);
+  } catch (error) {
+    console.warn(`[pi-web] could not read the todos: ${errorMessage(error)}`);
+    return [];
+  }
+}
+
+/** Sets an unparsable file aside beside itself; best effort. */
+function backUpCorruptFile(path: string): void {
+  const backup = `${path}.corrupt-${Date.now()}`;
+  try {
+    renameSync(path, backup);
+    console.warn(`[pi-web] ${path} could not be parsed; moved it to ${backup} and started from an empty todo list`);
+  } catch (error) {
+    console.warn(`[pi-web] ${path} could not be parsed and could not be moved aside (${errorMessage(error)}); starting from an empty todo list`);
+  }
+}
+
+function findGroup(file: TodoFile, id: string): TodoGroup {
+  const group = file.groups.find((entry) => entry.id === id);
+  if (!group) throw new TodoMissingError("That group no longer exists");
+  return group;
+}
+
+function findTask(file: TodoFile, id: string): { group: TodoGroup; task: TodoTask } {
+  for (const group of file.groups) {
+    const task = group.tasks.find((entry) => entry.id === id);
+    if (task) return { group, task };
+  }
+  throw new TodoMissingError("That task no longer exists");
+}
+
+function nextGroupOrder(file: TodoFile): number {
+  return file.groups.reduce((max, group) => Math.max(max, group.sortOrder), 0) + 1;
+}
+
+function nextTaskOrder(group: TodoGroup): number {
+  return group.tasks.reduce((max, task) => Math.max(max, task.sortOrder), 0) + 1;
+}
+
+/** Whole-group renumber 1..n in the list's order: keeps moves and appends stable. */
+function renumberGroup(group: TodoGroup): void {
+  group.tasks.forEach((task, index) => {
+    task.sortOrder = index + 1;
+  });
+}
+
+function totalTasks(file: TodoFile): number {
+  return file.groups.reduce((sum, group) => sum + group.tasks.length, 0);
+}
+
+/**
+ * Reads the file under the lock, applies `request`, and replaces the file when
+ * it changed something. Answers with the groups after it.
+ */
+export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGroup[]> {
+  const target = path ?? getTodosPath();
+  return serializeByKey(QUEUE_KEY, target, async () => {
+    mkdirSync(dirname(target), { recursive: true });
+    let release: () => Promise<void>;
+    try {
+      release = await lockfile.lock(target, LOCK_OPTIONS);
+    } catch (error) {
+      if (errorCode(error) === "ELOCKED") throw new TodosLockedError();
+      throw error;
+    }
+    try {
+      const text = readRegularFileText(target, MAX_BYTES);
+      let file: TodoFile;
+      let reset = false;
+      if (text === undefined) {
+        file = emptyFile();
+      } else if (isTodoFileTooLarge(text)) {
+        backUpCorruptFile(target);
+        file = emptyFile();
+        reset = true;
+      } else {
+        try {
+          file = normalizeTodoFile(JSON.parse(text));
+        } catch {
+          backUpCorruptFile(target);
+          file = emptyFile();
+          reset = true;
+        }
+      }
+      const now = Date.now();
+      let changed = false;
+
+      switch (request.action) {
+        case "create-group": {
+          if (file.groups.length >= MAX_GROUPS) {
+            throw new TodosFullError(`The todo list is full (at most ${MAX_GROUPS} groups)`);
+          }
+          file.groups.push({
+            id: crypto.randomUUID(),
+            name: request.name,
+            projectKey: request.projectKey ?? null,
+            projectRoot: request.projectRoot ?? null,
+            sortOrder: nextGroupOrder(file),
+            createdAt: now,
+            tasks: [],
+          });
+          changed = true;
+          break;
+        }
+        case "rename-group": {
+          const group = findGroup(file, request.id);
+          if (group.name !== request.name) {
+            group.name = request.name;
+            changed = true;
+          }
+          break;
+        }
+        case "bind-group": {
+          const group = findGroup(file, request.id);
+          if (group.projectKey !== (request.projectKey ?? null) || group.projectRoot !== (request.projectRoot ?? null)) {
+            group.projectKey = request.projectKey ?? null;
+            group.projectRoot = request.projectRoot ?? null;
+            changed = true;
+          }
+          break;
+        }
+        case "delete-group": {
+          const group = findGroup(file, request.id);
+          if (request.mode === "move") {
+            const targetGroup = (request.targetGroupId && request.targetGroupId !== group.id
+              ? file.groups.find((entry) => entry.id === request.targetGroupId)
+              : undefined)
+              ?? file.groups.find((entry) => entry.id !== group.id);
+            if (!targetGroup) throw new TodoMissingError("No other group can take the tasks");
+            const moving = group.tasks;
+            group.tasks = [];
+            if (totalTasks(file) + moving.length > MAX_TASKS) {
+              throw new TodosFullError(`The todo list is full (at most ${MAX_TASKS} tasks)`);
+            }
+            for (const task of moving) {
+              task.groupId = targetGroup.id;
+              task.sortOrder = nextTaskOrder(targetGroup);
+              task.updatedAt = now;
+              targetGroup.tasks.push(task);
+            }
+            renumberGroup(targetGroup);
+          }
+          file.groups = file.groups.filter((entry) => entry.id !== group.id);
+          changed = true;
+          break;
+        }
+        case "create-task": {
+          const group = findGroup(file, request.groupId);
+          if (group.tasks.length >= MAX_TASKS_PER_GROUP) {
+            throw new TodosFullError(`That group is full (at most ${MAX_TASKS_PER_GROUP} tasks)`);
+          }
+          if (totalTasks(file) >= MAX_TASKS) {
+            throw new TodosFullError(`The todo list is full (at most ${MAX_TASKS} tasks)`);
+          }
+          const task: TodoTask = {
+            id: crypto.randomUUID(),
+            groupId: group.id,
+            title: request.title,
+            detail: "",
+            status: "todo",
+            urgency: request.urgency ?? 0,
+            dueDate: request.dueDate ?? null,
+            sortOrder: nextTaskOrder(group),
+            createdAt: now,
+            updatedAt: now,
+            doneAt: null,
+          };
+          group.tasks.push(task);
+          changed = true;
+          break;
+        }
+        case "update-task": {
+          const { task } = findTask(file, request.id);
+          const patch = request.patch;
+          let touched = false;
+          if (patch.title !== undefined && patch.title !== task.title) {
+            task.title = patch.title;
+            touched = true;
+          }
+          if (patch.detail !== undefined && patch.detail !== task.detail) {
+            task.detail = patch.detail;
+            touched = true;
+          }
+          if (patch.status !== undefined && patch.status !== task.status) {
+            task.status = patch.status;
+            touched = true;
+          }
+          if (patch.urgency !== undefined && patch.urgency !== task.urgency) {
+            task.urgency = patch.urgency;
+            touched = true;
+          }
+          if (patch.dueDate !== undefined && patch.dueDate !== task.dueDate) {
+            task.dueDate = patch.dueDate;
+            touched = true;
+          }
+          if (touched) {
+            task.updatedAt = now;
+            task.doneAt = task.status === "done" ? (task.doneAt ?? now) : null;
+            changed = true;
+          }
+          break;
+        }
+        case "delete-task": {
+          const { group, task } = findTask(file, request.id);
+          group.tasks = group.tasks.filter((entry) => entry.id !== task.id);
+          changed = true;
+          break;
+        }
+        case "move-task": {
+          const { group: source, task } = findTask(file, request.id);
+          const targetGroup = findGroup(file, request.groupId);
+          if (targetGroup.tasks.length >= MAX_TASKS_PER_GROUP && source.id !== targetGroup.id) {
+            throw new TodosFullError(`That group is full (at most ${MAX_TASKS_PER_GROUP} tasks)`);
+          }
+          source.tasks = source.tasks.filter((entry) => entry.id !== task.id);
+          let insertAt = targetGroup.tasks.length;
+          if (request.beforeTaskId && request.beforeTaskId !== task.id) {
+            const index = targetGroup.tasks.findIndex((entry) => entry.id === request.beforeTaskId);
+            if (index >= 0) insertAt = index;
+          }
+          task.groupId = targetGroup.id;
+          targetGroup.tasks.splice(insertAt, 0, task);
+          renumberGroup(targetGroup);
+          if (source.id !== targetGroup.id) renumberGroup(source);
+          task.updatedAt = now;
+          changed = true;
+          break;
+        }
+        case "clear-done": {
+          const before = totalTasks(file);
+          if (request.groupId !== undefined) {
+            const group = findGroup(file, request.groupId);
+            group.tasks = group.tasks.filter((task) => task.status !== "done");
+          } else {
+            for (const group of file.groups) {
+              group.tasks = group.tasks.filter((task) => task.status !== "done");
+            }
+          }
+          changed = totalTasks(file) !== before;
+          break;
+        }
+      }
+
+      if (!changed && !reset) return structuredClone(file.groups);
+      writePrivateFileAtomicSync(target, JSON.stringify({ version: 2, groups: file.groups }, null, 2) + "\n");
+      cache().reads.delete(target);
+      return structuredClone(file.groups);
+    } finally {
+      await release();
+    }
+  });
+}

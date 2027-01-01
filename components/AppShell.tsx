@@ -21,6 +21,7 @@ import { TabBar, type Tab } from "./TabBar";
 import { LongLivedUiTab } from "./LongLivedUiTab";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
 import { movePanelTab, orderPanelTabs, panelTabAfterClosing } from "@/lib/panel-tab-order";
+import { getRecentProjects } from "@/lib/project-groups";
 import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import {
   applyFileTabMutation,
@@ -135,6 +136,17 @@ const SystemPromptPanel = dynamic(() => loadPagePart(() => import("./SystemPromp
 const ToolDefinitionsPanel = dynamic(() => loadPagePart(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel)), { ssr: false });
 const DebugPanel = dynamic(() => loadPagePart(() => import("./DebugPanel").then((mod) => mod.DebugPanel)), { ssr: false });
 const TerminalPanel = dynamic(() => loadPagePart(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel)), { ssr: false });
+const TodoPanel = dynamic(() => loadPagePart(() => import("./TodoPanel").then((mod) => mod.TodoPanel)), { ssr: false });
+
+/** A todo tab in the right panel: the global view ("all") or one project's. */
+interface TodoTabInfo {
+  /** The project's workspace key, or "all" for the global view. */
+  key: string;
+  /** The project's display name when it was opened. */
+  name: string;
+  /** The project's root path when it was opened; kept on its tasks. */
+  root: string | null;
+}
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -807,6 +819,8 @@ export function AppShell() {
   const [terminalsRestored, setTerminalsRestored] = useState(false);
   // Subagent tabs remain open within a project; side tabs follow their main session.
   const [agentTabs, setAgentTabs] = useState<{ sessionId: string; label: string; side?: boolean }[]>([]);
+  // Todo tabs span projects (the global view and any project's own), like terminal tabs.
+  const [todoTabs, setTodoTabs] = useState<TodoTabInfo[]>([]);
   const sideTabOwnerRef = useRef<string | null>(null);
   const sideTabsReadyRef = useRef(false);
   const sideTabsSavedOnWorkspaceSwitchRef = useRef(false);
@@ -844,6 +858,12 @@ export function AppShell() {
       label: tab.label || translate("chat.extensionPanel"),
       filePath: tab.label || translate("chat.extensionPanel"),
       kind: "extension" as const,
+    })),
+    ...todoTabs.map((tab) => ({
+      id: `todo:${tab.key}`,
+      label: tab.key === "all" ? translate("todos.title") : `${tab.name} · ${translate("todos.title")}`,
+      filePath: tab.key === "all" ? translate("todos.title") : tab.name,
+      kind: "todo" as const,
     })),
   ], panelTabOrder);
   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
@@ -1894,6 +1914,19 @@ export function AppShell() {
     if (!next) setRightPanelOpen(false);
   }, [longLivedTabIds, isMobile, panelStripIds]);
 
+  /** The sidebar's todo entries (the rail's global button, a tooltip's or the
+   *  conversations bar's per-project one): open the tab, focused and shown. */
+  const handleOpenTodos = useCallback((project: { key: string; name: string; root: string | null } | null) => {
+    const info: TodoTabInfo = project ? { key: project.key, name: project.name, root: project.root } : { key: "all", name: "", root: null };
+    setTodoTabs((tabs) => tabs.some((tab) => tab.key === info.key) ? tabs : [...tabs, info]);
+    setActiveFileTabId(`todo:${info.key}`);
+    setRightPanelOpen(true);
+    if (isMobile) {
+      setSidebarOpen(false);
+      setActiveTopPanel(null);
+    }
+  }, [isMobile]);
+
   const handleCloseFileTab = useCallback((tabId: string) => {
     // A long-lived UI closes itself: its card is cancelled, or its TUI gets Esc, and its tab
     // goes once the UI is gone.
@@ -1917,6 +1950,8 @@ export function AppShell() {
     const next = panelTabAfterClosing(panelStripIds, [tabId]);
     if (tabId.startsWith("agent:")) {
       setAgentTabs((tabs) => tabs.filter((tab) => `agent:${tab.sessionId}` !== tabId));
+    } else if (tabId.startsWith("todo:")) {
+      setTodoTabs((tabs) => tabs.filter((tab) => `todo:${tab.key}` !== tabId));
     } else {
       setFileTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
     }
@@ -2229,6 +2264,23 @@ export function AppShell() {
   // Subagent work tabs: like files, only the active one is mounted.
   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+  const activeTodoTab = activeFileTabId?.startsWith("todo:")
+    ? todoTabs.find((tab) => `todo:${tab.key}` === activeFileTabId) ?? null
+    : null;
+  // The project the app currently shows, as the sidebar's grouping resolves it
+  // (workspaceKeyOf): the todo panel's global view binds groups to it. Derived
+  // from the states that already change on a project switch, so no extra state
+  // rides along the cwd callbacks.
+  // Every project the app knows, newest first: the todo panel's global view
+  // offers them as binding choices for its groups.
+  const todoProjects = useMemo(
+    () => getRecentProjects(sessionCatalog).map((project) => ({
+      key: project.key,
+      root: project.root,
+      name: getFileName(project.root) || project.root,
+    })),
+    [sessionCatalog],
+  );
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
 
@@ -2275,6 +2327,7 @@ export function AppShell() {
         hiddenFinishedSessionIds={hiddenFinishedSessionIds}
         onRunningSessionIdsChange={handleRunningSessionIdsChange}
         onSessionsChange={handleSessionsChange}
+        onOpenTodos={handleOpenTodos}
         onRailWidthChange={(width, previousWidth) => {
           // The rail's gain is the conversations area's loss: widen the whole
           // sidebar by the same delta so only the chat side gives up space.
@@ -3898,7 +3951,7 @@ export function AppShell() {
               </div>
             );
           })}
-          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && (
+          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activeTodoTab && (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
                {translate("files.noneOpen")}
             </div>
@@ -3917,6 +3970,16 @@ export function AppShell() {
           ))}
           {activeLongLivedTab && longLivedUiFeed && (
             <LongLivedUiTab key={activeLongLivedTab.id} feed={longLivedUiFeed} requestId={activeLongLivedTab.requestId} />
+          )}
+          {activeTodoTab && (
+            <TodoPanel
+              key={activeTodoTab.key}
+              projectKey={activeTodoTab.key === "all" ? null : activeTodoTab.key}
+              projectName={activeTodoTab.key === "all" ? null : activeTodoTab.name}
+              projectRoot={activeTodoTab.root}
+              allProjects={activeTodoTab.key === "all"}
+              projects={activeTodoTab.key === "all" ? todoProjects : undefined}
+            />
           )}
           {activeAgentTab && (
             <SessionChatPanel
