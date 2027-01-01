@@ -23,6 +23,19 @@ export interface FolderDropData {
   items: ArrayLike<DroppedItemLike>;
 }
 
+/** The native absolute path of a dropped File in the desktop app, or undefined in a plain browser. */
+export function nativePathForFile(file: File | null | undefined): string | undefined {
+  if (!file || typeof window === "undefined") return undefined;
+  try {
+    const path = (window as unknown as {
+      piDesktop?: { getPathForFile(file: File): string };
+    }).piDesktop?.getPathForFile(file);
+    return path || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** True while a drag carries OS filesystem entries (files or folders).
  *  Internal app drags (project reorder, file mentions) set other types. */
 export function isFileDrag(
@@ -51,11 +64,7 @@ export function collectDroppedFolders(data: Partial<FolderDropData>): DroppedFol
     const entry = items[index]?.webkitGetAsEntry?.() ?? null;
     if (!entry?.isDirectory) continue;
     hasDirectories = true;
-    const nativePath = typeof window === "undefined"
-      ? ""
-      : (window as unknown as {
-          piDesktop?: { getPathForFile(file: File): string };
-        }).piDesktop?.getPathForFile(file) ?? "";
+    const nativePath = nativePathForFile(file) ?? "";
     if (!nativePath || seen.has(nativePath)) continue;
     seen.add(nativePath);
     paths.push(nativePath);

@@ -98,3 +98,23 @@ test("a drop over the upload limit is refused before anything is sent (#1786)", 
   assert.deepEqual(calls.uploads, []);
   assert.deepEqual(calls.notices, [["error", 'files.uploadTooLarge {"size":"101 MiB","limit":"100 MiB"}']]);
 });
+
+test("a desktop drop from inside the project mentions the relative path without uploading a copy", async () => {
+  const entry = folder("src", { "app.ts": report });
+  const calls = await drop([
+    { kind: "file", file: report, nativePath: "/project/src/app.ts" },
+    { kind: "folder", name: "src", entry, nativePath: "/project/src" },
+  ]);
+  assert.deepEqual(calls.uploads, []);
+  assert.deepEqual(calls.mentions, ["src/app.ts src/ "]);
+  assert.deepEqual(calls.notices, []);
+});
+
+test("a desktop drop from outside the project still uploads into the root", async () => {
+  const calls = await drop([{ kind: "file", file: report, nativePath: "/downloads/report.pdf" }], {
+    response: { status: 200, data: { uploaded: ["report.pdf"], skipped: [] } },
+  });
+  assert.deepEqual(calls.uploads, [["/project", ["report.pdf"], "skip"]]);
+  assert.deepEqual(calls.mentions, ["report.pdf "]);
+  assert.deepEqual(calls.notices, [["success", 'chat.dropUploaded {"count":1}']]);
+});

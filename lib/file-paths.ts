@@ -60,6 +60,28 @@ export function getRelativeFilePath(filePath: string, cwd?: string): string {
   return filePath;
 }
 
+/** The path `filePath` has inside `dir`, with `/` separators, or null when it is not under `dir`.
+ *  Desktop drops carry native absolute paths, so a file dragged out of the project can be mentioned
+ *  in place instead of uploaded to the root under its bare name. */
+export function relativePathWithinDir(filePath: string, dir: string): string | null {
+  if (!filePath || !dir) return null;
+  const useWindowsRules = isWindowsFilePath(filePath) || isWindowsFilePath(dir);
+  const normalize = (value: string) => {
+    let normalized = useWindowsRules ? normalizeFilePathSlashes(value) : value;
+    if (normalized.length > 1 && normalized !== "/" && !/^[a-zA-Z]:\/$/.test(normalized)) {
+      normalized = normalized.replace(/\/+$/, "");
+    }
+    return normalized;
+  };
+  const target = normalize(filePath);
+  const base = normalize(dir);
+  const targetKey = useWindowsRules ? target.toLowerCase() : target;
+  const baseKey = useWindowsRules ? base.toLowerCase() : base;
+  const prefix = baseKey.endsWith("/") ? baseKey : `${baseKey}/`;
+  if (!targetKey.startsWith(prefix)) return null;
+  return target.slice(prefix.length) || null;
+}
+
 export function joinFilePath(parent: string, child: string): string {
   return `${normalizeFilePathSlashes(parent).replace(/\/$/, "")}/${child}`;
 }

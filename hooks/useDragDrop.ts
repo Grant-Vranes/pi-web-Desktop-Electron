@@ -4,6 +4,7 @@ import { useState, useCallback, useRef } from "react";
 import type { DroppedItem } from "@/lib/file-upload-client";
 import { readSessionDrag, SESSION_DRAG_MIME } from "@/lib/session-drag";
 import { FILE_ENTRY_DRAG_MIME, readFileEntryMention } from "@/lib/file-manage-client";
+import { nativePathForFile } from "@/lib/dropped-folders";
 import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 
 /** What a drag carries: a dragged sidebar row, an explorer row, or files and folders. */
@@ -21,18 +22,23 @@ function draggedKind(e: React.DragEvent): "session" | "entry" | "files" | null {
  */
 export function droppedItems(dataTransfer: DataTransfer): DroppedItem[] {
   const items: DroppedItem[] = [];
-  for (const item of Array.from(dataTransfer.items)) {
+  const files = Array.from(dataTransfer.files ?? []);
+  const entries = Array.from(dataTransfer.items ?? []);
+  for (let index = 0; index < entries.length; index += 1) {
+    const item = entries[index];
     if (item.kind !== "file") continue;
     const entry = item.webkitGetAsEntry?.();
     if (entry?.isDirectory) {
-      items.push({ kind: "folder", name: entry.name, entry: entry as FileSystemDirectoryEntry });
+      // The directory's File is the matching entry in dataTransfer.files (if any).
+      const nativePath = nativePathForFile(item.getAsFile() ?? files[index]);
+      items.push({ kind: "folder", name: entry.name, entry: entry as FileSystemDirectoryEntry, nativePath });
       continue;
     }
-    const file = item.getAsFile();
-    if (file) items.push({ kind: "file", file });
+    const file = item.getAsFile() ?? files[index];
+    if (file) items.push({ kind: "file", file, nativePath: nativePathForFile(file) });
   }
   if (items.length > 0) return items;
-  return Array.from(dataTransfer.files).map((file) => ({ kind: "file", file }));
+  return files.map((file) => ({ kind: "file", file, nativePath: nativePathForFile(file) }));
 }
 
 export function useDragDrop(onDrop: (items: DroppedItem[], session?: SessionReferenceTarget, mention?: string) => void) {

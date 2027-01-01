@@ -3,6 +3,8 @@ import type { NoticeType } from "./notice-queue";
 import type { SessionReferenceTarget } from "./session-reference-target";
 import { errorMessage } from "./errors";
 import { formatImageBytes } from "./model-image-limits";
+import { buildAtMentionsText } from "./file-fuzzy";
+import { relativePathWithinDir } from "./file-paths";
 import {
   collectDroppedItems,
   dropMentionText,
@@ -14,10 +16,12 @@ import {
   type DroppedItem,
 } from "./file-upload-client";
 
-// Images attach to the prompt. Other files and folders go through the file
-// explorer's upload into the working directory, never replacing a file
-// already there, and come back as path mentions (a folder as `folder/`). The
-// composer's attach button takes the same path, for phones that cannot drop files.
+// Images attach to the prompt. Other files and folders from outside the
+// project go through the file explorer's upload into the working directory,
+// never replacing a file already there, and come back as path mentions (a
+// folder as `folder/`). A desktop drop whose native path is already inside the
+// working directory is mentioned in place instead of uploaded. The composer's
+// attach button takes the same path, for phones that cannot drop files.
 
 /** The parts of the composer a drop writes to. */
 export interface ChatDropComposer {
@@ -48,7 +52,19 @@ export async function uploadDroppedItems(dropped: DroppedItem[], target: ChatDro
   }
   const names = (list: string[]) => summarizeNames(list, (count) => t("files.moreNames", { count }));
   try {
-    const { items, empty, failed } = await collectDroppedItems(dropped);
+    // A desktop drop from inside the project already names a file there: mention
+    // its relative path as it is, instead of uploading a copy to the root under
+    // its bare name. Anything from outside still uploads.
+    const inProject: Array<{ path: string; isDir: boolean }> = [];
+    const uploads: DroppedItem[] = [];
+    for (const item of dropped) {
+      const relative = item.nativePath ? relativePathWithinDir(item.nativePath, cwd) : null;
+      if (relative) inProject.push({ path: relative, isDir: item.kind === "folder" });
+      else uploads.push(item);
+    }
+    if (inProject.length > 0) composerRef?.current?.insertText(buildAtMentionsText(inProject));
+    if (uploads.length === 0) return;
+    const { items, empty, failed } = await collectDroppedItems(uploads);
     if (failed.length > 0) {
       addNotice({ type: "error", message: t("chat.dropFailed", { message: names(failed.map((item) => `${item.name}: ${item.error}`)) }) });
     }

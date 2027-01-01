@@ -116,8 +116,11 @@ export interface DroppedFolderEntry extends DroppedEntry {
   createReader(): { readEntries(success: (entries: DroppedEntry[]) => void, failure?: (error: unknown) => void): void };
 }
 
-/** One file or folder dropped onto the chat or the explorer. */
-export type DroppedItem = { kind: "file"; file: File } | { kind: "folder"; name: string; entry: DroppedFolderEntry };
+/** One file or folder dropped onto the chat or the explorer. `nativePath` is the
+ *  desktop app's absolute path for an OS drop, absent in a plain browser. */
+export type DroppedItem =
+  | { kind: "file"; file: File; nativePath?: string }
+  | { kind: "folder"; name: string; entry: DroppedFolderEntry; nativePath?: string };
 
 /**
  * Every file below a dropped folder, at `folder/…/name`. Dot entries are left
