@@ -61,7 +61,7 @@ import { showCompletionMenu, subscribeUpwardMenuMaxHeight } from "@/lib/composer
 import { composerKeyAction } from "@/lib/composer-keys";
 import { isInterruptKey } from "@/lib/interrupt-key";
 import { pasteIntoComposer } from "@/lib/composer-paste";
-import { builtinCommandFocusEffect, queueDraft, runLockedBuiltinCommand, sendDraft } from "@/lib/composer-send";
+import { builtinCommandFocusEffect, queueDraft, runLockedBuiltinCommand, sendDraft, sendPresetPrompt } from "@/lib/composer-send";
 import { useTokenMenu } from "@/hooks/useTokenMenu";
 import {
   argumentCompletionSnapshotKey,
@@ -217,6 +217,8 @@ export interface ChatInputHandle {
   insertPathMentions: (mentions: string) => void;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
   restoreSubmission: (text: string, images?: ChatDraftImage[], targetDraftKey?: string) => void;
+  /** The preset buttons in the top bar: sends `text` in the current chat without touching the draft. */
+  sendText: (text: string) => void;
   focus: () => void;
 }
 
@@ -621,6 +623,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
 
   useImperativeHandle(ref, () => ({
     addSessionReference,
+    sendText,
     setText(text: string) {
       const ta = textareaRef.current;
       if (!ta) {
@@ -1108,6 +1111,10 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     clearInput,
     onSend,
   }), [value, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock]);
+
+  const sendText = useCallback((text: string) => {
+    void sendPresetPrompt(text, { onAudioUnlock, isStreaming, onSend });
+  }, [onAudioUnlock, isStreaming, onSend]);
 
   // The slash menu's token, as pi's TUI sees one (extractSlashToken): the
   // current line's text before the caret must be the token, so the menu

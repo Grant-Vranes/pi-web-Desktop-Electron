@@ -41,6 +41,7 @@ import { SkillsConfig } from "./SkillsConfig";
 import { AgentsConfig } from "./AgentsConfig";
 import { PluginsConfig } from "./PluginsConfig";
 import { McpConfig } from "./McpConfig";
+import { PresetPromptsConfig } from "./PresetPromptsConfig";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
 import { FontSettings } from "./FontSettings";
 import { AppIconSettings } from "./AppIconSettings";
@@ -60,6 +61,8 @@ interface Props {
   onClose: () => void;
   onSessionReloaded: () => void;
   quoteSelectionEnabled: boolean;
+  /** Preset prompts were saved; the top bar reloads its buttons without a page reload. */
+  onPromptsChanged?: () => void;
   onQuoteSelectionChange: (enabled: boolean) => void;
   /** The page's trust status for `cwd`; Settings › MCP reloads when it changes, as after trusting. */
   projectTrust?: ProjectTrustStatus | null;
@@ -747,6 +750,7 @@ export function SettingsPanel({
   onClose: closeSettings,
   onSessionReloaded,
   quoteSelectionEnabled,
+  onPromptsChanged,
   onQuoteSelectionChange,
   projectTrust,
   onOpenTrustDialog,
@@ -765,6 +769,7 @@ export function SettingsPanel({
     { id: "agents", label: t("common.agents") },
     { id: "plugins", label: t("common.plugins") },
     { id: "mcp", label: t("settings.mcp") },
+    { id: "prompts", label: t("settings.prompts") },
   ] as const).map((item) => ({ ...item, requiresProject: settingsSectionRequiresProject(item.id) }));
   const sectionRequiresProject = settingsSectionRequiresProject(section);
   const isPhone = useIsMobile();
@@ -781,6 +786,7 @@ export function SettingsPanel({
   }, []);
   const reportModelsDirty = useCallback((dirty: boolean) => reportDirty("models", dirty), [reportDirty]);
   const reportAgentsDirty = useCallback((dirty: boolean) => reportDirty("agents", dirty), [reportDirty]);
+  const reportPromptsDirty = useCallback((dirty: boolean) => reportDirty("prompts", dirty), [reportDirty]);
   const shownPhoneLevelRef = useRef(phone.level);
   // Before paint, so the new level never shows in place first.
   useLayoutEffect(() => {
@@ -966,6 +972,7 @@ export function SettingsPanel({
           {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
           {/* No project needed: the global mcp.json is listed alone, and a project adds its group. */}
           {sectionHost("mcp", <McpConfig embedded key={cwd ?? ""} cwd={cwd} trust={projectTrust} onTrustProject={onOpenTrustDialog} onProjectTrustChanged={onProjectTrustChanged} onClose={onClose} />)}
+          {sectionHost("prompts", <PresetPromptsConfig embedded onClose={onClose} onDirtyChange={reportPromptsDirty} onSaved={onPromptsChanged} />)}
           </ConfigDetailNavigationContext.Provider>
         </main>
       </div>

@@ -101,6 +101,22 @@ export interface SendComposer extends ComposerDraft {
   onSend: (message: string, images?: AttachedImage[]) => void;
 }
 
+/**
+ * Sends `message` as if typed in the composer and sent on its own: a preset
+ * button in the top bar. No slash-command handling and no `!` shell run —
+ * a preset is always the configured text to the agent. While a run streams
+ * it queues as a follow-up, which `onSend` decides.
+ */
+export function sendPresetPrompt(
+  message: string,
+  composer: Pick<SendComposer, "onAudioUnlock" | "isStreaming" | "onSend">,
+): void {
+  const msg = message.trim();
+  if (!msg) return;
+  composer.onAudioUnlock?.();
+  composer.onSend(msg);
+}
+
 /** The send button and the send key: a built-in command, a `!` command beside a run, or a message. */
 export async function sendDraft(composer: SendComposer): Promise<void> {
   const { value, attachedReferencesRef, attachedImages, onAudioUnlock, isStreaming, runBuiltinCommand, clearInput, onSend } = composer;

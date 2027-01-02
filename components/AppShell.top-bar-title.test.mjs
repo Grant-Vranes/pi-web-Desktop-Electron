@@ -84,7 +84,12 @@ test("the desktop bar's labels give way to their icons when the bar itself is to
     assert.ok(labels.length > 0, name);
     for (const label of labels) assert.match(label, /top-bar-label/, `${name}: ${label}`);
   }
+  // Preset buttons carry their own name span, not .top-bar-label: they stay readable while the
+  // fixed seven drop their labels for icons on a narrow bar.
   assert.equal([...actions.matchAll(/className="top-bar-label"/g)].length, 7, "history, export, title, branches, system, tools, terminal");
+  for (const label of [...actions.matchAll(/<span[^>]*>\{preset\./g)].map((match) => match[0])) {
+    assert.doesNotMatch(label, /top-bar-label/, label);
+  }
 });
 
 test("the size container holds none of the bar's fixed panels, so they open where they did", () => {

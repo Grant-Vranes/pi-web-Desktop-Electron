@@ -114,6 +114,7 @@ import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY, type ToolEntry } from "@/lib/tool-presets";
+import type { PresetPrompt } from "@/lib/preset-prompts";
 import { createSideChat, deleteFamilyMember, promoteSideChat } from "@/lib/side-chat-client";
 import { sideChatHit } from "@/lib/session-search-hit";
 import { familyRootId, getAgentStripMembers, getAgentsBadge, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
@@ -520,6 +521,24 @@ export function AppShell() {
     setToolbarFeedEntry(feed ? { sessionKey: sessionKeyRef.current, feed } : null);
   }, []);
   const toolbarFeed = toolbarFeedEntry?.sessionKey === sessionKey ? toolbarFeedEntry.feed : null;
+  // Preset prompts (Settings › Preset prompts): the toolbar's quick-send buttons.
+  // Reloaded when Settings saves them, so the bar never needs a page reload.
+  const [presetPromptsRefreshKey, setPresetPromptsRefreshKey] = useState(0);
+  const [presetPrompts, setPresetPrompts] = useState<PresetPrompt[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/preset-prompts")
+      .then(async (response) => {
+        const data = await readJsonOrThrow<{ prompts: PresetPrompt[] }>(response);
+        if (!cancelled) setPresetPrompts(data.prompts);
+      })
+      .catch(() => {
+        // The bar renders without the presets; Settings shows the fetch error.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [presetPromptsRefreshKey]);
   const toolbarFeedRef = useRef(toolbarFeed);
   toolbarFeedRef.current = toolbarFeed;
   const {
@@ -2868,6 +2887,63 @@ export function AppShell() {
           </svg>
           {!mobile && <span className="top-bar-label">{translate("tools.label")}</span>}
         </button>
+        {presetPrompts.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => {
+              chatInputRef.current?.sendText(preset.prompt);
+              if (mobile && isNarrowMobile) setMobileToolbarMoreOpen(true);
+            }}
+            disabled={!selectedSession}
+            title={selectedSession ? preset.prompt : translate("history.unsaved")}
+            aria-label={preset.name}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
+              height: "100%",
+              padding: mobile ? 0 : "0 10px",
+              background: "none",
+              border: "none",
+              borderTop: "2px solid transparent",
+              borderRight: "1px solid var(--border)",
+              color: selectedSession ? "var(--text-muted)" : "var(--text-dim)",
+              cursor: selectedSession ? "pointer" : "not-allowed",
+              opacity: selectedSession ? 1 : 0.45,
+              flexShrink: 0,
+              fontSize: 11,
+              whiteSpace: "nowrap",
+            }}
+            onMouseEnter={(event) => {
+              if (!selectedSession) return;
+              event.currentTarget.style.color = "var(--text)";
+              event.currentTarget.style.background = "var(--bg-hover)";
+            }}
+            onMouseLeave={(event) => {
+              event.currentTarget.style.color = selectedSession ? "var(--text-muted)" : "var(--text-dim)";
+              event.currentTarget.style.background = "none";
+            }}
+          >
+            <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }} aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+              <path d="M8 9h8M8 13h5" />
+            </svg>
+            {!mobile && (
+              <span
+                style={{
+                  overflow: "hidden",
+                  maxWidth: 132,
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {preset.name}
+              </span>
+            )}
+          </button>
+        ))}
         {/* Chat font size: A- | 100% | A+  (Cmd/Ctrl +/- also works) */}
         {!mobile && (
           <div
@@ -4032,6 +4108,7 @@ export function AppShell() {
           setModelsRefreshKey((key) => key + 1);
         }}
         onSessionReloaded={() => setSessionKey((key) => key + 1)}
+        onPromptsChanged={() => setPresetPromptsRefreshKey((key) => key + 1)}
         projectTrust={projectTrust}
         onOpenTrustDialog={openProjectTrustDialog}
         onProjectTrustChanged={handleProjectTrustChanged}
