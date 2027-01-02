@@ -16,7 +16,7 @@ test("pins the Linux window class to the desktop entry so the dock resolves the 
 
 test("polls the running-session endpoint for the native taskbar indicator", () => {
   assert.match(source, /const RUNNING_STATUS_POLL_MS = 2500/);
-  assert.match(source, /fetch\(`\$\{URL\}\/api\/agent\/running`, \{ cache: "no-store" \}\)/);
+  assert.match(source, /fetch\(`\$\{APP_URL\}\/api\/agent\/running`, \{ cache: "no-store" \}\)/);
   assert.match(source, /data\.runningSessionIds\.length > 0/);
   assert.match(source, /startRunningIndicatorPolling\(\);/);
   assert.match(source, /stopRunningIndicatorPolling\(\);/);

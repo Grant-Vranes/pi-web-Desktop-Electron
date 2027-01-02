@@ -16,7 +16,7 @@ const { parseLaunchOptions } = require("../bin/pi-web-options");
 const HOST = "127.0.0.1";
 const { port: configuredPort } = parseLaunchOptions(["--hostname", HOST]);
 const PORT = Number(configuredPort);
-const URL = `http://${HOST}:${PORT}`;
+const APP_URL = `http://${HOST}:${PORT}`;
 const CONTEXT_MENU_CHANNEL = "pi-web:show-session-row-contextmenu";
 const CONFIRM_DELETE_CHANNEL = "pi-web:confirm-delete-session";
 const OPEN_TERMINAL_CHANNEL = "pi-web:open-terminal";
@@ -113,7 +113,7 @@ function setRunningIndicator(isRunning) {
 async function refreshRunningIndicator() {
   if (isQuitting) return;
   try {
-    const response = await fetch(`${URL}/api/agent/running`, { cache: "no-store" });
+    const response = await fetch(`${APP_URL}/api/agent/running`, { cache: "no-store" });
     if (!response.ok) return;
     const data = await response.json();
     if (!isQuitting) {
@@ -637,7 +637,7 @@ async function createWindow() {
     }
   });
 
-  await mainWindow.loadURL(URL);
+  await mainWindow.loadURL(APP_URL);
   // Clicking a same-window link (e.g. an autolinked URL in chat content or a
   // download link) would navigate the whole app window away and leave it
   // blank. External targets open in the system browser instead; same-origin
@@ -647,7 +647,9 @@ async function createWindow() {
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    const appOrigin = new URL(URL).origin;
+    // `new URL` is the global constructor: APP_URL is the server address
+    // (a constant named URL here would shadow the constructor, as it once did).
+    const appOrigin = new URL(APP_URL).origin;
     if (new URL(url, appOrigin).origin === appOrigin) return;
     event.preventDefault();
     if (/^https?:/i.test(url)) void shell.openExternal(url);
