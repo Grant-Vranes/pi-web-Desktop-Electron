@@ -2130,6 +2130,9 @@ export const arLocale: LocalePlugin = {
   "todos.ttUndo": "تراجع",
   "todos.ttRedo": "إعادة",
     "todos.resizeImage": "اسحب لتغيير الحجم",
+    "todos.deleteTaskQuestion": "حذف المهمة «{name}»؟",
+  "todos.deleteAttachmentQuestion": "حذف المرفق «{name}»؟",
+  "todos.deleteTaskAttachmentsNote": "سيُحذف مرفقاته الـ{count} من القرص أيضًا.",
   "todos.projectTodos": "مهام {name}",
   },
 

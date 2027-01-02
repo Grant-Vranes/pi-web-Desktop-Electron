@@ -40,6 +40,12 @@ type GroupDialog =
   | { kind: "delete"; group: TodoGroup }
   | null;
 
+/** Destructive single-item actions (task, attachment) ask first. */
+type TaskDialog =
+  | { kind: "delete-task"; task: TodoTask }
+  | { kind: "delete-attachment"; task: TodoTask; attachment: TodoAttachment }
+  | null;
+
 /** The group's project label: the folder's own name, from the root kept on the group. */
 function projectLabelOf(group: TodoGroup): string | null {
   const root = group.projectRoot ?? group.projectKey;
@@ -181,16 +187,17 @@ function EditorToolbar({ editor, imageInputRef }: {
  *  panel: title, a status switch, a meta card (urgency, due date), the
  *  attachment strip, and the rich editor. Notes save debounced; images
  *  pasted or dropped into the editor embed inline as base64. */
-function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
+function TodoDetail({ task, onPatch, onDelete, onRemoveAttachment, onCycleStatus, reload }: {
   task: TodoTask;
   onPatch: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
+  /** Asks first; the panel's confirm dialog owns the actual deletion. */
   onDelete: () => void;
+  onRemoveAttachment: (attachment: TodoAttachment) => void;
   onCycleStatus: (status: TodoStatus) => void;
   /** Refetches after the attachments route wrote new metadata. */
   reload: () => Promise<void>;
 }) {
   const { t } = useI18n();
-  const { mutate } = useTodos();
   const [titleDraft, setTitleDraft] = useState(task.title);
   const [saved, setSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -298,10 +305,6 @@ function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
     }
   };
 
-  const removeAttachment = (attachment: TodoAttachment) => {
-    void mutate({ action: "delete-attachment", taskId: task.id, attachmentId: attachment.id });
-  };
-
   const overdue = task.status !== "done" && task.dueDate !== null && task.dueDate < localToday();
 
   return (
@@ -392,7 +395,7 @@ function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
                   className="todo-attach-remove"
                   aria-label={t("todos.removeAttachment")}
                   title={t("todos.removeAttachment")}
-                  onClick={() => removeAttachment(attachment)}
+                  onClick={() => onRemoveAttachment(attachment)}
                 >
                   <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><line x1="2" y1="2" x2="8" y2="8" /><line x1="8" y1="2" x2="2" y2="8" /></svg>
                 </button>
@@ -449,7 +452,7 @@ function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
   );
 }
 
-const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragging, onCycle, onToggle, onPatch, onDelete, onSetStatus, reload, onDragStart, onDragEnd, onDropBefore }: {
+const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragging, onCycle, onToggle, onPatch, onDelete, onRemoveAttachment, onSetStatus, reload, onDragStart, onDragEnd, onDropBefore }: {
   task: TodoTask;
   expanded: boolean;
   today: string;
@@ -460,6 +463,7 @@ const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragg
   onToggle: () => void;
   onPatch: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
   onDelete: () => void;
+  onRemoveAttachment: (attachment: TodoAttachment) => void;
   /** The detail card's status switch sets an exact status. */
   onSetStatus: (status: TodoStatus) => void;
   reload: () => Promise<void>;
@@ -521,6 +525,7 @@ const TaskRow = memo(function TaskRow({ task, expanded, today, keywordHit, dragg
           task={task}
           onPatch={onPatch}
           onDelete={onDelete}
+          onRemoveAttachment={onRemoveAttachment}
           onCycleStatus={onSetStatus}
           reload={reload}
         />
@@ -776,6 +781,7 @@ export function TodoPanel({ projectKey, projectName, projectRoot, allProjects, p
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<GroupDialog>(null);
+  const [taskDialog, setTaskDialog] = useState<TaskDialog>(null);
   const [deleteMode, setDeleteMode] = useState<"delete" | "move">("delete");
   const [renameDraft, setRenameDraft] = useState("");
   const today = useMemo(() => localToday(), []);
@@ -870,6 +876,17 @@ export function TodoPanel({ projectKey, projectName, projectRoot, allProjects, p
       ...(deleteMode === "move" && otherVisibleGroups[0] ? { targetGroupId: otherVisibleGroups[0].id } : {}),
     });
     setDialog(null);
+  };
+
+  // The one confirm for the destructive single-item actions.
+  const submitTaskDialog = () => {
+    if (!taskDialog) return;
+    if (taskDialog.kind === "delete-task") {
+      void mutate({ action: "delete-task", id: taskDialog.task.id });
+    } else {
+      void mutate({ action: "delete-attachment", taskId: taskDialog.task.id, attachmentId: taskDialog.attachment.id });
+    }
+    setTaskDialog(null);
   };
 
   return (
@@ -999,7 +1016,8 @@ export function TodoPanel({ projectKey, projectName, projectRoot, allProjects, p
                       onCycle={() => cycleStatus(task)}
                       onToggle={() => setExpandedId((current) => (current === task.id ? null : task.id))}
                       onPatch={(patch) => void mutate({ action: "update-task", id: task.id, patch })}
-                      onDelete={() => void mutate({ action: "delete-task", id: task.id })}
+                      onRemoveAttachment={(attachment) => setTaskDialog({ kind: "delete-attachment", task, attachment })}
+                      onDelete={() => setTaskDialog({ kind: "delete-task", task })}
                       onSetStatus={(status) => void mutate({ action: "update-task", id: task.id, patch: { status } })}
                       reload={reload}
                       onDragStart={() => setDragTaskId(task.id)}
@@ -1081,7 +1099,30 @@ export function TodoPanel({ projectKey, projectName, projectRoot, allProjects, p
             </div>
             <div className="todo-dialog-actions">
               <button type="button" className="todo-dialog-btn" onClick={() => setDialog(null)}>{t("todos.cancel")}</button>
-              <button type="button" className="todo-dialog-btn is-primary" onClick={submitDelete}>{t("todos.delete")}</button>
+              <button type="button" className="todo-dialog-btn is-danger" onClick={submitDelete}>{t("todos.delete")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {taskDialog && (
+        <div className="todo-mask" onClick={() => setTaskDialog(null)}
+          onKeyDown={(event) => { if (event.key === "Escape") setTaskDialog(null); }}
+        >
+          <div className="todo-dialog" onClick={(event) => event.stopPropagation()}>
+            <h4>
+              {taskDialog.kind === "delete-task"
+                ? t("todos.deleteTaskQuestion", { name: taskDialog.task.title })
+                : t("todos.deleteAttachmentQuestion", { name: taskDialog.attachment.name })}
+            </h4>
+            {taskDialog.kind === "delete-task" && taskDialog.task.attachments.length > 0 && (
+              <div className="todo-dialog-note">{t("todos.deleteTaskAttachmentsNote", { count: taskDialog.task.attachments.length })}</div>
+            )}
+            <div className="todo-dialog-actions">
+              {/* Focus lands on Cancel, so Enter never deletes (the sidebar's
+                  delete questions follow the same rule). */}
+              <button type="button" className="todo-dialog-btn" autoFocus onClick={() => setTaskDialog(null)}>{t("todos.cancel")}</button>
+              <button type="button" className="todo-dialog-btn is-danger" onClick={submitTaskDialog}>{t("todos.delete")}</button>
             </div>
           </div>
         </div>

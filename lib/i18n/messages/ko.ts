@@ -2130,6 +2130,9 @@ export const koLocale: LocalePlugin = {
   "todos.ttUndo": "실행 취소",
   "todos.ttRedo": "다시 실행",
     "todos.resizeImage": "드래그하여 크기 조절",
+    "todos.deleteTaskQuestion": "작업 “{name}”을(를) 삭제할까요?",
+  "todos.deleteAttachmentQuestion": "첨부 파일 “{name}”을(를) 삭제할까요?",
+  "todos.deleteTaskAttachmentsNote": "첨부 파일 {count}개도 디스크에서 함께 삭제됩니다.",
   "todos.projectTodos": "{name} 할 일",
   },
 };

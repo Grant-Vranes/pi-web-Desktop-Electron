@@ -2130,6 +2130,9 @@ export const enMessages = {
   "todos.ttUndo": "Undo",
   "todos.ttRedo": "Redo",
     "todos.resizeImage": "Drag to resize",
+    "todos.deleteTaskQuestion": "Delete task “{name}”?",
+  "todos.deleteAttachmentQuestion": "Delete attachment “{name}”?",
+  "todos.deleteTaskAttachmentsNote": "Its {count} attachment(s) are removed from disk too.",
   "todos.projectTodos": "{name} todos",
 } satisfies Record<string, string>;
 

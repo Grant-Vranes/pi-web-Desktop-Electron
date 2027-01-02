@@ -2130,6 +2130,9 @@ export const ruLocale: LocalePlugin = {
   "todos.ttUndo": "Отменить",
   "todos.ttRedo": "Повторить",
     "todos.resizeImage": "Потяните, чтобы изменить размер",
+    "todos.deleteTaskQuestion": "Удалить задачу «{name}»?",
+  "todos.deleteAttachmentQuestion": "Удалить вложение «{name}»?",
+  "todos.deleteTaskAttachmentsNote": "Его вложения ({count}) тоже будут удалены с диска.",
   "todos.projectTodos": "Задачи: {name}",
   },
 };

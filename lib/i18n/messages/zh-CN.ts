@@ -2130,6 +2130,9 @@ export const zhCNLocale: LocalePlugin = {
   "todos.ttUndo": "撤销",
   "todos.ttRedo": "重做",
     "todos.resizeImage": "拖动调整大小",
+    "todos.deleteTaskQuestion": "删除任务「{name}」？",
+  "todos.deleteAttachmentQuestion": "删除附件「{name}」？",
+  "todos.deleteTaskAttachmentsNote": "它的 {count} 个附件也会一并从磁盘删除。",
   "todos.projectTodos": "{name} 的待办",
   },
 };

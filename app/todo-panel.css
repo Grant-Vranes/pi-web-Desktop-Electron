@@ -1009,7 +1009,19 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
   color: var(--accent);
 }
+.todo-dialog-btn.is-danger {
+  background: color-mix(in srgb, var(--error) 12%, var(--bg));
+  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+  color: var(--error);
+}
+.todo-dialog-btn.is-danger:hover { background: color-mix(in srgb, var(--error) 20%, var(--bg)); }
 .todo-dialog-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.todo-dialog-note {
+  margin: -4px 0 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
 
 @media (max-width: 480px) {
   .todo-groups { width: 136px; }
