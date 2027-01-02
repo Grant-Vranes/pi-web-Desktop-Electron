@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
@@ -14,6 +14,8 @@ import {
   MAX_TASKS,
   MAX_TASKS_PER_GROUP,
   normalizeTodoFile,
+  referencedAttachmentIds,
+  TODOS_MAX_BYTES,
   type TodoFile,
   type TodoGroup,
   type TodoRequest,
@@ -48,7 +50,9 @@ export class TodoMissingError extends Error {
   }
 }
 
-const MAX_BYTES = 2 * 1024 * 1024;
+// 8MB, the store's own limit: old files grew past 2MB with inline base64
+// images, and migration must be able to read them whole.
+const MAX_BYTES = TODOS_MAX_BYTES;
 
 const LOCK_OPTIONS = {
   realpath: false,
@@ -66,11 +70,11 @@ interface CachedRead {
 }
 
 declare global {
-  var __piWebTodosCache: { reads: Map<string, CachedRead> } | undefined;
+  var __piWebTodosCache: { reads: Map<string, CachedRead>; migrate: Set<string> } | undefined;
 }
 
-function cache(): { reads: Map<string, CachedRead> } {
-  return (globalThis.__piWebTodosCache ??= { reads: new Map() });
+function cache(): { reads: Map<string, CachedRead>; migrate: Set<string> } {
+  return (globalThis.__piWebTodosCache ??= { reads: new Map(), migrate: new Set() });
 }
 
 export function getTodosPath(agentDir = getAgentDir()): string {
@@ -92,6 +96,85 @@ function deleteAttachmentFile(attachmentId: string, agentDir = getAgentDir()): v
 
 function emptyFile(): TodoFile {
   return { version: 2, groups: [] };
+}
+
+interface InlineImage {
+  taskId: string;
+  data: string;
+}
+
+/** Every `data:` image src in any task's detail, with its owning task id. */
+function collectInlineImages(file: TodoFile): InlineImage[] {
+  const found: InlineImage[] = [];
+  for (const group of file.groups) {
+    for (const task of group.tasks) {
+      if (!task.detail.includes("data:")) continue;
+      for (const match of task.detail.matchAll(/<img[^>]*src="data:([^"]+)"/g)) {
+        found.push({ taskId: task.id, data: match[1] });
+      }
+    }
+  }
+  return found;
+}
+
+function extensionForMime(mime: string): string {
+  const table: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/svg+xml": "svg",
+  };
+  return table[mime.toLowerCase()] ?? "png";
+}
+
+/**
+ * Detail still referencing an inline base64 image (pre-attachment-storage
+ * data) has each image stored as an attachment file and its src rewritten to
+ * the attachment URL. Best effort per image: one undecodable or unwritable
+ * image keeps its data URL rather than losing the picture.
+ */
+function migrateInlineImages(file: TodoFile, agentDir: string): boolean {
+  let moved = false;
+  for (const { taskId, data } of collectInlineImages(file)) {
+    const comma = data.indexOf(",");
+    const meta = comma >= 0 ? data.slice(0, comma) : "";
+    const payload = comma >= 0 ? data.slice(comma + 1) : "";
+    if (!/;base64/i.test(meta) || !payload) continue;
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(payload, "base64");
+    } catch {
+      continue;
+    }
+    if (bytes.length === 0) continue;
+    const id = crypto.randomUUID();
+    const dir = getTodosAttachmentsDir(agentDir);
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, id), bytes, { mode: 0o600 });
+    } catch (error) {
+      console.warn(`[pi-web] could not store an inline todo image as an attachment: ${errorMessage(error)}`);
+      continue;
+    }
+    const mime = /^data:([^;]+)/.exec(meta)?.[1] ?? "image/png";
+    for (const group of file.groups) {
+      const task = group.tasks.find((entry) => entry.id === taskId);
+      if (!task) continue;
+      task.detail = task.detail.replace(`src="data:${data}"`, `src="/api/todos/attachments/${id}"`);
+      if (!task.attachments.some((entry) => entry.id === id)) {
+        task.attachments.push({ id, name: `image.${extensionForMime(mime)}`, size: bytes.length, type: mime });
+      }
+      break;
+    }
+    moved = true;
+  }
+  return moved;
+}
+
+/** Files for attachment ids that no metadata entry references anymore. */
+function pruneAttachmentFiles(ids: Iterable<string>, agentDir: string): void {
+  for (const id of ids) deleteAttachmentFile(id, agentDir);
 }
 
 /**
@@ -127,6 +210,9 @@ function loadFile(path: string): TodoFile {
     file = emptyFile();
   } else {
     file = normalizeTodoFile(JSON.parse(text));
+    // Old files carry pasted images inline as base64; the rewrite to the
+    // attachment store happens on the next mutation (see updateTodos).
+    if (collectInlineImages(file).length > 0) cache().migrate.add(path);
   }
   cache().reads.set(path, { mtimeMs: stats.mtimeMs, size: stats.size, ino: stats.ino, file });
   return file;
@@ -220,6 +306,10 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
           reset = true;
         }
       }
+      // Old files carry pasted images inline as base64; before this mutation
+      // touches anything, each is moved to the attachment store and its src
+      // rewritten, so the rewrite never persists a multi-megabyte data URL.
+      const migrated = collectInlineImages(file).length > 0 && migrateInlineImages(file, getAgentDir());
       const now = Date.now();
       let changed = false;
 
@@ -279,6 +369,11 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
             renumberGroup(targetGroup);
           }
           file.groups = file.groups.filter((entry) => entry.id !== group.id);
+          // In move mode the tasks survive in the target group; in delete
+          // mode they (and their attachment files) go with the group.
+          if (request.mode !== "move") {
+            pruneAttachmentFiles(group.tasks.flatMap((task) => task.attachments.map((entry) => entry.id)), getAgentDir());
+          }
           changed = true;
           break;
         }
@@ -317,8 +412,19 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
             touched = true;
           }
           if (patch.detail !== undefined && patch.detail !== task.detail) {
+            // An image deleted in the editor leaves its file unreferenced;
+            // unlink the file and drop the metadata, so the strip does not
+            // keep an entry whose file is gone.
+            const before = referencedAttachmentIds(task.detail);
+            const after = referencedAttachmentIds(patch.detail);
+            const dropped = task.attachments.filter((entry) => before.has(entry.id) && !after.has(entry.id));
             task.detail = patch.detail;
             touched = true;
+            if (dropped.length > 0) {
+              const droppedIds = new Set(dropped.map((entry) => entry.id));
+              task.attachments = task.attachments.filter((entry) => !droppedIds.has(entry.id));
+              pruneAttachmentFiles(droppedIds, getAgentDir());
+            }
           }
           if (patch.status !== undefined && patch.status !== task.status) {
             task.status = patch.status;
@@ -342,6 +448,7 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
         case "delete-task": {
           const { group, task } = findTask(file, request.id);
           group.tasks = group.tasks.filter((entry) => entry.id !== task.id);
+          pruneAttachmentFiles(task.attachments.map((entry) => entry.id), getAgentDir());
           changed = true;
           break;
         }
@@ -367,14 +474,20 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
         }
         case "clear-done": {
           const before = totalTasks(file);
+          const removedIds: string[] = [];
+          const dropDone = (task: TodoTask) => {
+            if (task.status === "done") removedIds.push(...task.attachments.map((entry) => entry.id));
+            return task.status !== "done";
+          };
           if (request.groupId !== undefined) {
             const group = findGroup(file, request.groupId);
-            group.tasks = group.tasks.filter((task) => task.status !== "done");
+            group.tasks = group.tasks.filter(dropDone);
           } else {
             for (const group of file.groups) {
-              group.tasks = group.tasks.filter((task) => task.status !== "done");
+              group.tasks = group.tasks.filter(dropDone);
             }
           }
+          if (removedIds.length > 0) pruneAttachmentFiles(removedIds, getAgentDir());
           changed = totalTasks(file) !== before;
           break;
         }
@@ -405,9 +518,12 @@ export function updateTodos(request: TodoRequest, path?: string): Promise<TodoGr
         }
       }
 
-      if (!changed && !reset) return structuredClone(file.groups);
+      if (!changed && !reset && !migrated) return structuredClone(file.groups);
+      // A pure migration (the user changed nothing) still rewrites the file:
+      // that is the one chance to get the inline images out of it.
       writePrivateFileAtomicSync(target, JSON.stringify({ version: 2, groups: file.groups }, null, 2) + "\n");
       cache().reads.delete(target);
+      cache().migrate.delete(target);
       return structuredClone(file.groups);
     } finally {
       await release();

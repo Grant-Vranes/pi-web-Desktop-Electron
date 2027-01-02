@@ -106,19 +106,19 @@ function detailToHtml(detail: string): string {
   return escaped.split(/\n/).map((line) => `<p>${line || "<br>"}</p>`).join("");
 }
 
-/** A pasted/dropped image file as an inline data URL. Small images keep their
- *  own bytes; bigger ones are downscaled and re-encoded, so a few screenshots
- *  cannot blow the store's cap (Indicatorlight embeds as-is; we protect the
- *  JSON file it lives in). */
-async function imageToDataUrl(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-  if (dataUrl.length <= 300 * 1024) return dataUrl;
+/** A pasted/dropped image file, downscaled for the attachment store. Small
+ *  images keep their own bytes (PNG transparency included); bigger ones are
+ *  re-encoded as JPEG, so a few screenshots cannot pile megabytes on disk
+ *  (the store itself only takes the file's reference, never its bytes). */
+async function imageToUploadBlob(file: File): Promise<Blob> {
+  if (file.size <= 300 * 1024) return file;
   try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
     const image = document.createElement("img");
     const loaded = new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
@@ -131,12 +131,12 @@ async function imageToDataUrl(file: File): Promise<string> {
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext("2d");
-    if (!context) return dataUrl;
+    if (!context) return file;
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const compressed = canvas.toDataURL("image/jpeg", 0.85);
-    return compressed.length < dataUrl.length ? compressed : dataUrl;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    return blob && blob.size < file.size ? blob : file;
   } catch {
-    return dataUrl;
+    return file;
   }
 }
 
@@ -186,7 +186,8 @@ function EditorToolbar({ editor, imageInputRef }: {
 /** The expanded task's detail card, laid out like Indicatorlight's detail
  *  panel: title, a status switch, a meta card (urgency, due date), the
  *  attachment strip, and the rich editor. Notes save debounced; images
- *  pasted or dropped into the editor embed inline as base64. */
+ *  pasted or dropped into the editor upload as attachments and the detail
+ *  references them by URL. */
 function TodoDetail({ task, onPatch, onDelete, onRemoveAttachment, onCycleStatus, reload }: {
   task: TodoTask;
   onPatch: (patch: Partial<Pick<TodoTask, "title" | "detail" | "dueDate" | "urgency">>) => void;
@@ -255,9 +256,11 @@ function TodoDetail({ task, onPatch, onDelete, onRemoveAttachment, onCycleStatus
     onUpdate: ({ editor: instance }) => saveDetail(instance.getHTML()),
   });
 
-  // Paste or drop an image file → inline base64, as Indicatorlight does. The
-  // handlers sit on the editor's wrapper (React events), so no ProseMirror
-  // view typing is needed; a truthy return lets the caller preventDefault.
+  // Paste or drop an image file → an attachment upload, then the editor
+  // references it by URL (`/api/todos/attachments/<id>`); the JSON never
+  // carries the bytes. The handlers sit on the editor's wrapper (React
+  // events), so no ProseMirror view typing is needed; a truthy return lets
+  // the caller preventDefault.
   const handleImageFiles = (files: FileList | null | undefined): boolean => {
     if (!files || files.length === 0 || !editor) return false;
     const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
@@ -265,8 +268,16 @@ function TodoDetail({ task, onPatch, onDelete, onRemoveAttachment, onCycleStatus
     void (async () => {
       for (const file of images) {
         try {
-          const src = await imageToDataUrl(file);
-          editor.chain().focus().setImage({ src }).run();
+          const blob = await imageToUploadBlob(file);
+          const form = new FormData();
+          form.append("taskId", task.id);
+          form.append("files", blob, blob === file ? file.name : "image.jpg");
+          const response = await fetch("/api/todos/attachments", { method: "POST", body: form });
+          if (!response.ok) continue;
+          const body = (await response.json().catch(() => null)) as { ids?: string[] } | null;
+          const id = body?.ids?.[0];
+          if (id) editor.chain().focus().setImage({ src: `/api/todos/attachments/${id}` }).run();
+          void reload();
         } catch { /* one bad image should not stop the rest */ }
       }
     })();
@@ -433,17 +444,7 @@ function TodoDetail({ task, onPatch, onDelete, onRemoveAttachment, onCycleStatus
           multiple
           hidden
           onChange={(event) => {
-            const files = event.target.files;
-            if (files && editor) {
-              void (async () => {
-                for (const file of Array.from(files)) {
-                  try {
-                    const src = await imageToDataUrl(file);
-                    editor.chain().focus().setImage({ src }).run();
-                  } catch { /* skip the one that failed */ }
-                }
-              })();
-            }
+            if (handleImageFiles(event.target.files)) void reload();
             event.target.value = "";
           }}
         />

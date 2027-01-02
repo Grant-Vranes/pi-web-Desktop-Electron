@@ -593,3 +593,16 @@ export interface TodoErrorResponse {
 export interface TodoStateResponse {
   groups: TodoGroup[];
 }
+
+/**
+ * The attachment ids a task's detail HTML references as images
+ * (`<img src="/api/todos/attachments/<uuid>">`). Saving a detail that no
+ * longer references a pasted image lets the store unlink that file.
+ */
+export function referencedAttachmentIds(detail: string): Set<string> {
+  const ids = new Set<string>();
+  if (!detail) return ids;
+  const pattern = /\/api\/todos\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+  for (const match of detail.matchAll(pattern)) ids.add(match[1].toLowerCase());
+  return ids;
+}

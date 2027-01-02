@@ -98,5 +98,5 @@ export async function POST(req: Request) {
     return refusal(500, errorMessage(error));
   }
 
-  return NextResponse.json({ groups: readTodos() }, { headers: NO_STORE });
+  return NextResponse.json({ groups: readTodos(), ids: uploaded }, { headers: NO_STORE });
 }
