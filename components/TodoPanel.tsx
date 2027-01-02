@@ -338,31 +338,28 @@ function TodoDetail({ task, onPatch, onDelete, onCycleStatus, reload }: {
         </button>
       </div>
       <div className={`todo-detail-meta${task.status === "done" ? " is-done" : ""}`}>
-        <div className="todo-meta-row">
-          <span className="todo-meta-label">🚦 {t("todos.urgency")}</span>
-          <div className="todo-urgency-switch" role="group" aria-label={t("todos.urgency")}>
-            {TODO_URGENCIES.map((level) => (
-              <button
-                key={level}
-                type="button"
-                className={`todo-urgency-opt is-u${level}${task.urgency === level ? " on" : ""}`}
-                onClick={() => task.urgency !== level && onPatch({ urgency: level })}
-              >
-                {level === 0 ? t("todos.urgencyNormal") : URGENCY_ICON[level]}
-              </button>
-            ))}
-          </div>
+        <span className="todo-meta-label" title={t("todos.urgency")}>🚦</span>
+        <div className="todo-urgency-switch" role="group" aria-label={t("todos.urgency")}>
+          {TODO_URGENCIES.map((level) => (
+            <button
+              key={level}
+              type="button"
+              className={`todo-urgency-opt is-u${level}${task.urgency === level ? " on" : ""}`}
+              title={level === 0 ? t("todos.urgencyNormal") : level === 1 ? t("todos.urgencyUrgent") : t("todos.urgencyVeryUrgent")}
+              onClick={() => task.urgency !== level && onPatch({ urgency: level })}
+            >
+              {level === 0 ? "·" : URGENCY_ICON[level]}
+            </button>
+          ))}
         </div>
-        <div className={`todo-meta-row${overdue ? " is-overdue" : ""}`}>
-          <span className="todo-meta-label">📅 {t("todos.dueDate")}</span>
-          <div className="todo-meta-field">
-            <input
-              type="date"
-              value={task.dueDate ?? ""}
-              onChange={(event) => onPatch({ dueDate: event.target.value || null })}
-            />
-            {task.dueDate && <span className="todo-due-hint">{fmtDue(task.dueDate, t)}</span>}
-          </div>
+        <span className="todo-meta-label" title={t("todos.dueDate")}>📅</span>
+        <div className={`todo-meta-field${overdue ? " is-overdue" : ""}`}>
+          <input
+            type="date"
+            value={task.dueDate ?? ""}
+            onChange={(event) => onPatch({ dueDate: event.target.value || null })}
+          />
+          {task.dueDate && <span className="todo-due-hint">{fmtDue(task.dueDate, t)}</span>}
         </div>
       </div>
       <div className="todo-attachments">

@@ -525,8 +525,8 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-detail {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 8px 8px 12px;
+  gap: 7px;
+  padding: 6px 8px 10px;
   min-width: 0;
 }
 
@@ -600,76 +600,71 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-tool-btn:disabled:hover { background: transparent; color: var(--text-dim); }
 .todo-tool-btn.is-danger:hover { background: color-mix(in srgb, var(--error) 12%, var(--bg-hover)); color: var(--error); }
 
-/* The meta card: urgency and due date in one bordered rounded box. */
+/* The meta card: urgency and due date compressed into one quiet line, so the
+   notes editor below gets the room. */
 .todo-detail-meta {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--bg-panel) 55%, var(--bg));
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg-panel) 40%, var(--bg));
 }
 .todo-detail-meta.is-done { opacity: 0.65; }
 
-.todo-meta-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .todo-meta-label {
   flex-shrink: 0;
-  width: 66px;
+  font-size: 11px;
   color: var(--text-dim);
-  font-size: 11.5px;
 }
 
 .todo-meta-field {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
   min-width: 0;
 }
 
 .todo-meta-field input[type="date"] {
-  padding: 3px 8px;
+  padding: 1px 5px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--bg);
   color: var(--text);
-  font-size: 12px;
+  font-size: 11px;
   min-width: 0;
   outline: none;
 }
 .todo-meta-field input[type="date"]:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-.todo-meta-row.is-overdue input[type="date"] { border-color: var(--error); }
+.todo-meta-field.is-overdue input[type="date"] { border-color: var(--error); }
 
 .todo-due-hint {
-  font-size: 11px;
+  font-size: 10.5px;
   white-space: nowrap;
   color: var(--text-dim);
 }
-.todo-meta-row.is-overdue .todo-due-hint { color: var(--error); font-weight: 600; }
+.todo-meta-field.is-overdue .todo-due-hint { color: var(--error); font-weight: 600; }
 
-/* focudo's segmented urgency switch. */
+/* focudo's segmented urgency switch, compact. */
 .todo-urgency-switch {
   display: inline-flex;
-  gap: 2px;
-  padding: 2px;
+  gap: 1px;
+  padding: 1px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--bg);
 }
 .todo-urgency-opt {
   border: none;
   background: transparent;
   color: var(--text-dim);
-  font-size: 11.5px;
-  padding: 2px 10px;
-  border-radius: 6px;
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 5px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease;
 }
@@ -754,12 +749,13 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 .todo-attach-remove:hover { color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--bg-hover)); }
 .todo-attach-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Notes + rich editor (focudo's fd-editor). */
+/* Notes + rich editor (focudo's fd-editor) — the detail is the point, so the
+   editor takes the remaining height of the expanded card. */
 .todo-detail-body {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  min-height: 160px;
+  gap: 4px;
+  min-height: 280px;
   flex: 1;
 }
 
@@ -839,7 +835,7 @@ button.todo-group-project:focus-visible { outline: 2px solid var(--accent); outl
 
 /* The ProseMirror content itself (the class lands on .ProseMirror). */
 .todo-rte-content {
-  min-height: 120px;
+  min-height: 250px;
   padding: 10px 12px;
   font-size: 12.5px;
   line-height: 1.7;
