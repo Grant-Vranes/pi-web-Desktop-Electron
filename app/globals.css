@@ -3722,6 +3722,24 @@ span.token.table {
   min-height: 22px;
   margin: 0 2px 10px;
 }
+/* The project's todo entry, at the very top right of the sidebar: a small
+   quiet icon button aligned with the brand row (it centers, not baselines). */
+.sidebar-todos-btn {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+.sidebar-todos-btn:hover { color: var(--text); background: var(--bg-hover); }
+.sidebar-todos-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sidebar-module-kicker,
 .sidebar-section-title {
   font-family: var(--font-mono);

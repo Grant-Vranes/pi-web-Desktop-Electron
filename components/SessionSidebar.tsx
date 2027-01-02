@@ -1919,6 +1919,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         <div className="sidebar-brand-row">
           <PiWebTitle projectName={selectedProject ? projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]) : null} />
           <span className="sidebar-module-kicker">{t("sidebar.workspace")}</span>
+          {onOpenTodos && selectedProject && (
+            <button
+              type="button"
+              className="sidebar-todos-btn"
+              onClick={() => onOpenTodos({ key: selectedProject.key, name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]), root: selectedProject.root })}
+              title={t("todos.projectTodos", { name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]) })}
+              aria-label={t("todos.projectTodos", { name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]) })}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" /><path d="m8 12 2.5 2.5L16 9" /></svg>
+            </button>
+          )}
         </div>
 
         {/* CWD picker */}
@@ -2225,15 +2236,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           t={t}
         />
         <div className="sidebar-section-actions">
-          {onOpenTodos && selectedProject && (
-            <ToolbarIconButton
-              onClick={() => onOpenTodos({ key: selectedProject.key, name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]), root: selectedProject.root })}
-              title={t("todos.projectTodos", { name: projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]) })}
-              color="var(--text-dim)"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" /><path d="m8 12 2.5 2.5L16 9" /></svg>
-            </ToolbarIconButton>
-          )}
           <button
             className="sidebar-new-session"
             onClick={handleNewSession}
