@@ -269,7 +269,10 @@ const PROJECT_RAIL_TOOLTIP_HIDE_DELAY_MS = 160;
 const SESSION_DETAILS_HYDRATION_DELAY_MS = 750;
 // How long the running poll leaves an unknown list version to the first summary (a cold disk).
 const INITIAL_SUMMARY_WAIT_MS = 15_000;
+const SESSION_PANE_MIN_HEIGHT = 80;
 const EXPLORER_PANE_MIN_HEIGHT = 120;
+const EXPLORER_PANE_DEFAULT_HEIGHT = 320;
+const EXPLORER_PANE_MAX_HEIGHT = 2000;
 /** Project rail (signal-light column) width limits for drag resizing. */
 const PROJECT_RAIL_DEFAULT_WIDTH = 52;
 const PROJECT_RAIL_MIN_WIDTH = 52;
@@ -730,6 +733,60 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const fileExplorerRef = useRef<FileExplorerHandle>(null);
   const explorerScrollRef = useRef<HTMLDivElement>(null);
   useScrollbarVisibility(explorerScrollRef, explorerOpen && Boolean(selectedCwdProp || selectedCwd));
+  // The conversations list and the file explorer share the sidebar's height:
+  // the explorer's height is the separator's (--sidebar-files-height), the
+  // conversations take the rest. Only a separator that moved, a key or a
+  // reset saves; a window too short shows less without saving that.
+  const conversationsSectionRef = useRef<HTMLDivElement>(null);
+  const explorerSectionRef = useRef<HTMLDivElement>(null);
+  const workspaceSectionRef = useRef<HTMLDivElement>(null);
+  const filesHeightRef = useRef(EXPLORER_PANE_DEFAULT_HEIGHT);
+  const explorerResizable = explorerOpen && Boolean(selectedCwdProp || selectedCwd);
+  const sectionsAvailableHeight = useCallback(() => {
+    const conversations = conversationsSectionRef.current?.getBoundingClientRect().height ?? 0;
+    const explorer = explorerSectionRef.current?.getBoundingClientRect().height ?? 0;
+    return conversations + explorer;
+  }, []);
+  const getDefaultFilesHeight = useCallback(() => {
+    if (!explorerResizable) return EXPLORER_PANE_DEFAULT_HEIGHT;
+    const available = sectionsAvailableHeight();
+    return available > 0 ? Math.round(available / 2) : EXPLORER_PANE_DEFAULT_HEIGHT;
+  }, [explorerResizable, sectionsAvailableHeight]);
+  const getMaxFilesHeight = useCallback(() => {
+    if (!explorerResizable) return EXPLORER_PANE_MAX_HEIGHT;
+    const available = sectionsAvailableHeight();
+    if (available <= 0) return EXPLORER_PANE_MAX_HEIGHT;
+    return Math.max(EXPLORER_PANE_MIN_HEIGHT, available - SESSION_PANE_MIN_HEIGHT);
+  }, [explorerResizable, sectionsAvailableHeight]);
+  const filesResizer = useResizablePanel({
+    ariaLabel: t("sidebar.resizeFiles"),
+    axis: "vertical",
+    cssVariable: "--sidebar-files-height",
+    defaultWidth: EXPLORER_PANE_DEFAULT_HEIGHT,
+    getDefaultWidth: getDefaultFilesHeight,
+    getMaxWidth: getMaxFilesHeight,
+    growthDirection: "up",
+    maxWidth: EXPLORER_PANE_MAX_HEIGHT,
+    minWidth: EXPLORER_PANE_MIN_HEIGHT,
+    persistClamp: false,
+    storageKey: "pi-web:sidebar-files-height",
+    widthRef: filesHeightRef,
+  });
+  const reclampFilesHeight = filesResizer.reclampWidth;
+  // The workspace section above the two grows (a worktree switcher, a longer
+  // project box) and the window is not the only thing that changes the room:
+  // fit the explorer again whenever either moves.
+  useEffect(() => {
+    const root = filesResizer.panelRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => reclampFilesHeight());
+    observer.observe(root);
+    if (workspaceSectionRef.current) observer.observe(workspaceSectionRef.current);
+    return () => observer.disconnect();
+  }, [filesResizer.panelRef, reclampFilesHeight]);
+  useEffect(() => {
+    reclampFilesHeight();
+  }, [explorerOpen, selectedCwd, selectedCwdProp, reclampFilesHeight]);
   // Draggable project-rail column width, persisted in localStorage by the hook.
   const railWidthRef = useRef(PROJECT_RAIL_DEFAULT_WIDTH);
   const railResizer = useResizablePanel({
@@ -1913,9 +1970,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         data-resize-handle="project-rail"
         title={`${t("layout.resizeProjectRail")}: ${t("layout.resizeHint")}`}
       />
-      <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, overflow: "hidden" }}>
+      <div
+        ref={filesResizer.panelRef}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          flex: 1,
+          minWidth: 0,
+          overflow: "hidden",
+          "--sidebar-files-height": `${filesResizer.width}px`,
+        } as CSSProperties}
+      >
       {/* Workspace module */}
-      <div className="sidebar-workspace-section">
+      <div ref={workspaceSectionRef} className="sidebar-workspace-section">
         <div className="sidebar-brand-row">
           <PiWebTitle projectName={selectedProject ? projectDisplayName(selectedProject.root, projectAliases[selectedProject.key]) : null} />
           <span className="sidebar-module-kicker">{t("sidebar.workspace")}</span>
@@ -2220,10 +2287,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
       {/* Conversations module */}
       <div
+        ref={conversationsSectionRef}
         className="sidebar-conversations-section"
         style={{
-          flex: explorerOpen && (selectedCwdProp || selectedCwd) ? "1 1 0" : "1 1 auto",
-          minHeight: 80,
+          flex: explorerResizable ? "1 1 0" : "1 1 auto",
+          minHeight: SESSION_PANE_MIN_HEIGHT,
         }}
       >
       <div className="sidebar-section-heading">
@@ -2366,14 +2434,29 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       </div>
       </div>
 
+      {/* Between the sessions and the files: drag, arrows, Home/End, Enter or
+          a double-click to reset (useResizablePanel). */}
+      {explorerResizable && (
+        <div
+          {...filesResizer.separatorProps}
+          aria-controls="sidebar-explorer-section"
+          className={`panel-resize-handle sidebar-files-resize-handle sidebar-explorer-resize-handle${filesResizer.isResizing ? " is-resizing" : ""}`}
+          data-resize-handle="sidebar-files"
+          title={`${t("sidebar.resizeFiles")}: ${t("sidebar.resizeFilesHint")}`}
+        />
+      )}
+
       {/* File Explorer section */}
       {(selectedCwdProp || selectedCwd) && (
         <div
+          ref={explorerSectionRef}
+          id="sidebar-explorer-section"
           className="sidebar-explorer-section"
           style={{
             display: "flex",
             flexDirection: "column",
-            flex: explorerOpen ? "1 1 0" : "0 0 auto",
+            flex: explorerOpen ? "0 1 auto" : "0 0 auto",
+            height: explorerOpen ? "var(--sidebar-files-height, 320px)" : undefined,
             minHeight: explorerOpen ? EXPLORER_PANE_MIN_HEIGHT : 0,
             overflow: "hidden",
           }}

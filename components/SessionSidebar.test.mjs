@@ -10,6 +10,7 @@ const { getSessionListIndices, sameIdsOr } = await jiti.import("./SessionSidebar
 
 const source = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
 const globalStyles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+const sidebarStyles = await readFile(new URL("../app/sidebar.css", import.meta.url), "utf8");
 const sessionItemSource = source.slice(source.indexOf("function SessionItem("));
 
 /** The source between two anchors: a callback's body, for running it alone. */
@@ -71,6 +72,23 @@ test("a deleted session's stored draft goes with it, only once the server delete
     assert.deepEqual(cleared, ok ? ["main"] : []);
     assert.deepEqual(deleted, ["main"]);
   }
+});
+
+test("resizes the file explorer against the sessions from a vertical separator", () => {
+  assert.match(source, /axis: "vertical"/);
+  assert.match(source, /cssVariable: "--sidebar-files-height"/);
+  assert.match(source, /growthDirection: "up"/);
+  assert.match(source, /persistClamp: false/);
+  assert.match(source, /storageKey: "pi-web:sidebar-files-height"/);
+  assert.match(source, /Math\.round\(available \/ 2\)/);
+  assert.match(source, /ref=\{explorerSectionRef\}[\s\S]*?id="sidebar-explorer-section"/);
+  assert.match(source, /data-resize-handle="sidebar-files"/);
+  assert.match(source, /sidebar-explorer-resize-handle/);
+  assert.match(source, /t\("sidebar\.resizeFiles"\)/);
+  assert.match(source, /var\(--sidebar-files-height, 320px\)/);
+  assert.match(source, /minHeight: explorerOpen \? EXPLORER_PANE_MIN_HEIGHT : 0/);
+  assert.match(sidebarStyles, /\.panel-resize-handle\.sidebar-files-resize-handle \{[^}]*cursor: row-resize/);
+  assert.match(sidebarStyles, /\.panel-resize-handle\.sidebar-explorer-resize-handle \{[^}]*margin: -4px 0 -8px/);
 });
 
 test("only Shift+click bypasses session deletion confirmation", () => {  assert.match(

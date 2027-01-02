@@ -1392,6 +1392,13 @@ a.session-tree-main {
   height: 2px;
 }
 
+/* The fork's sessions and explorer cards sit 4px apart inside their own
+   margins: centre the 12px hit area in that gap so its line lands on the
+   card's top edge instead of floating above it. */
+.panel-resize-handle.sidebar-explorer-resize-handle {
+  margin: -4px 0 -8px;
+}
+
 /* Below the sessions, the files' right edge is the session times': a
    session row ends 6px in, or on the session tree's classic scrollbar's
    gutter where that is further in (SessionTree puts the gutter's width on
